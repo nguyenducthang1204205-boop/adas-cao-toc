@@ -1,0 +1,279 @@
+"""
+Kiểm tra nhanh toàn bộ pipeline (không cần giao diện):
+  - Kiểm tra IPM: điểm hiệu chỉnh phải ánh xạ đúng về tọa độ mét
+  - Kiểm tra ngưỡng theo tốc độ và bộ tư vấn offline
+  - Chạy YOLOv11 + khoảng cách trên vài ảnh test, lưu ảnh kết quả vào outputs/smoke/
+
+    python tools/smoke_test.py [thư_mục_ảnh]
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from adas.ai_assistant import offline_advice  # noqa: E402
+from adas.config import AppConfig, SafetyPolicy  # noqa: E402
+from adas.ipm import GroundPlaneMapper  # noqa: E402
+from adas.safety import (  # noqa: E402
+    ROAD_CONDITIONS, compute_thresholds, condition_policy, legal_min_gap,
+    recommended_speed_kmh, stopping_distance_m,
+)
+
+
+def test_ipm(cfg: AppConfig):
+    w, h = 1280, 720
+    mapper = GroundPlaneMapper(cfg.calibration, (w, h))
+    got = mapper.image_to_ground(mapper.src_px)
+    assert np.allclose(got, mapper.dst_m, atol=1e-3), (got, mapper.dst_m)
+    back = mapper.ground_to_image(got)
+    assert np.allclose(back, mapper.src_px, atol=1e-3)
+    sky = mapper.image_to_ground(np.array([[w / 2, 5.0]]))
+    assert np.isnan(sky).all(), "Điểm trên bầu trời phải không hợp lệ"
+    # Khoảng cách tăng dần khi điểm tiến lên phía chân trời
+    ys = mapper.image_to_ground(np.array([[w / 2, y] for y in (700, 650, 600, 550)]))[:, 1]
+    assert np.all(np.diff(ys) > 0), ys
+    print(f"[OK] IPM: chân trời ≈ y={mapper.horizon_y:.0f}px, khoảng cách theo hàng ảnh: "
+          + ", ".join(f"{d:.1f}m" for d in ys))
+
+
+def test_lane(cfg: AppConfig):
+    """Ảnh đường tổng hợp: làn hẹp/rộng khác nhau, xe lệch tâm, vạch đứt bên trái + làn bên cạnh."""
+    import cv2
+    from adas.lane import EgoLaneDetector
+
+    w, h = 1280, 720
+    mapper = GroundPlaneMapper(cfg.calibration, (w, h))
+    rng = np.random.default_rng(0)
+
+    def paint(img, x0, dashed):
+        ys = np.arange(0.0, 80.0, 0.5)
+        on = (ys % 15.0) < 6.0 if dashed else np.ones_like(ys, bool)   # vạch đứt 6 m, khoảng hở 9 m
+        for y0, y1, o in zip(ys[:-1], ys[1:], on[:-1]):
+            if o:
+                quad = np.array([[x0 - 0.08, y0], [x0 + 0.08, y0], [x0 + 0.08, y1], [x0 - 0.08, y1]])
+                cv2.fillConvexPoly(img, np.round(mapper.ground_to_image(quad) * 16).astype(np.int32),
+                                   (235, 235, 235), cv2.LINE_AA, 4)
+
+    for width, centre in ((3.75, 0.0), (3.0, 0.4), (3.5, -0.5)):
+        img = np.full((h, w, 3), 95, np.uint8)
+        img[: int(mapper.horizon_y) + 2] = (200, 180, 160)                 # bầu trời
+        img = np.clip(img + rng.normal(0, 6, img.shape), 0, 255).astype(np.uint8)
+        xl, xr = centre - width / 2, centre + width / 2
+        paint(img, xl, dashed=True)
+        paint(img, xl - width, dashed=False)                               # mép làn bên trái
+        paint(img, xr, dashed=False)
+        det = EgoLaneDetector(mapper)
+        assert det.update(img) is None, "Khung đầu tiên chưa đủ xác nhận làn"
+        for _ in range(5):
+            lane = det.update(img)
+        assert lane is not None and lane.found_left and lane.found_right, lane
+        assert abs(lane.width_m - width) < 0.15, (width, lane.width_m)
+        assert abs(lane.offset_m + centre) < 0.15, (centre, lane.offset_m)
+        assert lane.contains(centre, 30.0) and not lane.contains(xr + 1.0, 30.0)
+        print(f"[OK] Làn {width:.2f} m, tim làn lệch {centre:+.1f} m -> đo được {lane.width_m:.2f} m, "
+              f"xe lệch {lane.offset_m:+.2f} m")
+    blank = np.full((h, w, 3), 95, np.uint8)
+    det = EgoLaneDetector(mapper)
+    assert all(det.update(blank) is None for _ in range(5)), "Đường không có vạch -> dùng hành lang cố định"
+
+
+def test_thresholds():
+    p = SafetyPolicy()
+    # Bảng quy định (mặt đường khô ráo) - kiểm tra đúng các mốc biên "trên ... đến ..."
+    expected = {59.9: None, 60: 35, 60.1: 55, 80: 55, 80.1: 70, 100: 70, 100.1: 100, 120: 100}
+    for v, gap in expected.items():
+        assert legal_min_gap(v) == gap, (v, legal_min_gap(v), gap)
+    for v in (40, 59, 60, 70, 80, 90, 100, 110, 120):
+        t = compute_thresholds(v, p)
+        basis = f"quy định {t.legal_m:.0f} m" if t.legal_m is not None else f"ước tính 2 s = {t.gap_m:.1f} m"
+        print(f"[OK] {v:>3} km/h khô ráo: cảnh báo < {t.safe_m:5.1f} m, nguy hiểm < {t.danger_m:5.1f} m ({basis})")
+    assert compute_thresholds(100, p).safe_m == 70.0
+    assert compute_thresholds(130, p).over_speed_limit
+
+    # Điều kiện bất lợi: hệ số nhân một lần trên mức quy định (không tính trùng time-gap)
+    for key, c in ROAD_CONDITIONS.items():
+        t = compute_thresholds(100, condition_policy(key))
+        assert abs(t.safe_m - 70.0 * c.factor) < 1e-6, (key, t.safe_m)
+        print(f"[OK] 100 km/h · {c.name:<38} ×{c.factor:<4g} → cảnh báo < {t.safe_m:5.1f} m")
+    night_rain = condition_policy("heavy_rain", ["night"])
+    assert night_rain.weather_factor == 2.4
+
+    # Tầm nhìn: quãng đường dừng tại tốc độ khuyến nghị đúng bằng tầm nhìn
+    rec = recommended_speed_kmh(100, 0.6)
+    assert abs(stopping_distance_m(rec, 0.6) - 100) < 1e-6
+    print(f"[OK] Sương mù, tầm nhìn 100 m → tốc độ khuyến nghị ≤ {rec:.0f} km/h")
+
+    # Trợ lý offline
+    r = offline_advice("trời mưa to, tôi chạy 90 km/h", p, 80)
+    assert r.speed_kmh == 90 and r.policy.weather_factor == 2.0
+    assert abs(compute_thresholds(90, r.policy).safe_m - 140.0) < 1e-6
+    print(f"[OK] Offline AI: {r.reply}")
+    r = offline_advice("sương mù, tầm nhìn 50 m", p, 80)
+    assert r.policy.visibility_m == 50 and r.policy.weather_factor == 1.5
+    print(f"[OK] Offline AI: {r.reply}")
+    r2 = offline_advice("giờ là ban đêm", r.policy, 80)  # giữ điều kiện sương mù, cộng thêm ban đêm
+    assert abs(r2.policy.weather_factor - 1.8) < 1e-9 and r2.policy.visibility_m == 50
+    r3 = offline_advice("đường khô ráo trở lại", r2.policy, 80)
+    assert r3.policy.weather_factor == 1.0 and r3.policy.visibility_m == 0
+    print(f"[OK] Offline AI: {r3.reply}")
+
+
+def test_database():
+    """CSDL trên file tạm: cấu hình, lịch sử, phiên, vi phạm, view thống kê, xóa dây chuyền."""
+    import tempfile
+    from dataclasses import asdict
+    from adas.database import Database
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Database(Path(tmp) / "test.db")
+        assert db.load_config() is None
+        cfg = AppConfig()
+        assert db.save_config(asdict(cfg), "Khởi tạo")
+        assert not db.save_config(asdict(cfg), "Không đổi")        # không ghi lịch sử trùng
+        cfg.policy.weather_factor = 2.0
+        assert db.save_config(asdict(cfg), "Mưa to")
+        loaded = AppConfig.load(db)
+        assert loaded.policy.weather_factor == 2.0 and loaded.calibration.image_points == cfg.calibration.image_points
+        assert [r["reason"] for r in db.config_history()] == ["Mưa to", "Khởi tạo"]
+
+        sid = db.start_session("video.mp4", "video", "best.pt", "GPU", 640, 360, asdict(cfg))
+        base = dict(session_id=sid, started_at="2026-01-01 00:00:00", level="warning", distance_m=60.0,
+                    min_distance_m=60.0, ego_speed_kmh=100.0, safe_threshold_m=70.0, danger_threshold_m=35.0)
+        v1 = db.insert_violation(base)
+        db.update_violation(v1, {"level": "danger", "min_distance_m": 30.0, "duration_s": 2.5})
+        db.insert_violation(base)
+        db.end_session(sid, 900, 29.5)
+        s = db.list_sessions()[0]
+        assert (s["total_violations"], s["danger_count"], s["warning_count"], s["closest_distance_m"]) == (2, 1, 1, 30.0)
+        assert len(db.list_violations(sid, "danger")) == 1
+        try:
+            db.insert_violation({**base, "level": "sai"})           # CHECK ràng buộc mức
+            raise AssertionError("CHECK constraint không hoạt động")
+        except Exception as e:
+            assert "CHECK" in str(e)
+        # Tìm kiếm nhật ký theo loại xe / thời gian, xóa từng vi phạm
+        v3 = db.insert_violation({**base, "vehicle_class": "truck", "started_at": "2026-03-05 10:00:00"})
+        assert [v["id"] for v in db.list_violations(vehicle_class="truck")] == [v3]
+        assert [v["id"] for v in db.list_violations(date_from="2026-03-05", date_to="2026-03-05")] == [v3]
+        assert db.list_violations(date_from="2026-03-06") == []
+        db.delete_violations([v3])
+        assert len(db.list_violations()) == 2
+
+        # Nguồn video: đăng ký (chuẩn hóa đường dẫn), hiệu chỉnh riêng, liên kết phiên
+        src = db.register_source("C:/x/video.mp4", "video")
+        assert db.register_source("C:\\x\\video.mp4", "video") == src   # cùng 1 nguồn
+        cid = db.save_calibration(src, asdict(cfg.calibration), (1280, 720), "auto", "thử")
+        cal = db.latest_calibration(src)
+        assert cal["id"] == cid and cal["method"] == "auto" and len(json.loads(cal["homography_matrix"])) == 3
+        assert json.loads(cal["intrinsic_matrix"])[0][0] == cal["focal_px"] > 0
+        assert db.list_sources()[0]["calibrations"] == 1 and db.list_calibrations()[0]["active"] == 1
+        sid2 = db.start_session("C:/x/video.mp4", "video", "best.pt", "GPU", 640, 360, asdict(cfg), source_id=src)
+        assert db.list_sources()[0]["sessions"] == 1
+        db.delete_source(src)                                       # phiên vẫn còn, source_id -> NULL
+        assert any(s["id"] == sid2 for s in db.list_sessions())
+
+        db.delete_session(sid)
+        assert db.list_violations() == []                          # ON DELETE CASCADE
+
+        # Nâng cấp CSDL phiên bản 2 (hiệu chỉnh nằm trong video_sources.calibration_json) -> 3
+        import sqlite3
+        old = Path(tmp) / "v2.db"
+        con = sqlite3.connect(str(old))
+        con.executescript(
+            "CREATE TABLE video_sources (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+            "source_type TEXT NOT NULL, uri TEXT NOT NULL UNIQUE, description TEXT, calibration_json TEXT, "
+            "created_at TEXT NOT NULL, last_used_at TEXT);"
+            "CREATE TABLE monitoring_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT NOT NULL, "
+            "ended_at TEXT, source_id INTEGER, source TEXT NOT NULL, source_type TEXT NOT NULL, model_weights TEXT, "
+            "device TEXT, frame_width INTEGER, frame_height INTEGER, frames_processed INTEGER NOT NULL DEFAULT 0, "
+            "avg_fps REAL, config_json TEXT NOT NULL); PRAGMA user_version = 2;")
+        con.execute("INSERT INTO video_sources(name, source_type, uri, calibration_json, created_at) "
+                    "VALUES ('cam', 'video', 'C:\\x\\a.mp4', ?, 'x')", (json.dumps(asdict(cfg.calibration)),))
+        con.execute("INSERT INTO monitoring_sessions(started_at, source_id, source, source_type, frame_width, "
+                    "frame_height, config_json) VALUES ('x', 1, 'a', 'video', 640, 360, '{}')")
+        con.commit()
+        con.close()
+        db2 = Database(old)
+        cal = db2.latest_calibration(1)
+        assert cal is not None and cal["method"] == "imported" and cal["frame_width"] == 640
+        assert "calibration_json" not in db2.list_sources()[0].keys()
+    print("[OK] CSDL: cấu hình + lịch sử, nguồn, ma trận camera, phiên, vi phạm, view, ràng buộc, "
+          "xóa dây chuyền, nâng cấp lược đồ v2→v3")
+
+
+def test_camera_matrix():
+    """Phân rã H -> K, R, chiều cao, góc chúc trên camera giả lập có thông số biết trước."""
+    import math
+    from adas.config import CalibrationConfig
+
+    def project(X, Y, f, h, d, pitch, w, hh):
+        th = math.radians(pitch)
+        v = np.array([X, Y + d, -h])
+        zc = v @ np.array([0, math.cos(th), -math.sin(th)])
+        yc = v @ np.array([0, -math.sin(th), -math.cos(th)])
+        return f * X / zc + w / 2, f * yc / zc + hh / 2
+
+    for f, h, d, pitch, w, hh in [(800, 1.3, 2.0, 3.0, 1280, 720), (500, 1.2, 2.0, 0.0, 1280, 720),
+                                  (400, 1.5, 1.8, -1.5, 640, 360)]:
+        W, d0, L = 3.75, 6.0, 25.0
+        pts = [project(x, y, f, h, d, pitch, w, hh) for x, y in
+               [(-W / 2, d0), (W / 2, d0), (W / 2, d0 + L), (-W / 2, d0 + L)]]
+        c = CalibrationConfig(image_points=[[u / w, v / hh] for u, v in pts], rect_width_m=W,
+                              rect_length_m=L, near_distance_m=d0)
+        m = GroundPlaneMapper(c, (w, hh)).model
+        assert abs(m["focal_px"] - f) < 0.5 and abs(m["camera_height_m"] - h) < 1e-3
+        assert abs(m["camera_offset_m"] - d) < 1e-3 and abs(m["pitch_deg"] - pitch) < 0.01
+    print("[OK] Ma trận camera: phân rã H tìm lại đúng f, chiều cao, vị trí, góc chúc (3 camera giả lập)")
+
+
+def test_pipeline(cfg: AppConfig, image_dir: Path, n: int = 4):
+    from adas.detector import VehicleDetector
+    from adas.pipeline import ADASPipeline
+    from adas.renderer import qimage_to_bgr, render_bev, render_overlay
+    from adas.sources import ImageSource
+    import cv2
+    from PySide6.QtGui import QGuiApplication
+
+    _app = QGuiApplication.instance() or QGuiApplication(sys.argv)  # cần cho QFont
+    m = cfg.model
+    det = VehicleDetector(cfg.resolve_path(m.weights), cfg.resolve_path(m.fallback_weights), m.enabled_classes,
+                          m.confidence, m.iou, m.imgsz, m.device)
+    print(f"[OK] Mô hình: {det.weights_used} · thiết bị {det.device} · lớp {list(det.names.values())}")
+
+    out_dir = ROOT / "outputs" / "smoke"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    images = sorted(image_dir.glob("*.jpg"))[:n]
+    if not images:
+        print(f"[!] Không có ảnh trong {image_dir}")
+        return
+    pipe = None
+    for path in images:
+        frame = ImageSource(str(path)).frame
+        h, w = frame.shape[:2]
+        if pipe is None or pipe.frame_size != (w, h):
+            pipe = ADASPipeline(cfg, det, (w, h))
+        res = pipe.process(frame, 0.0, track=False)
+        overlay = qimage_to_bgr(render_overlay(frame, res, pipe.mapper, cfg, 0.0))
+        bev = qimage_to_bgr(render_bev(frame, res, pipe.mapper, cfg, (240, 496)))
+        bev = cv2.resize(bev, (int(bev.shape[1] * h / bev.shape[0]), h))
+        cv2.imencode(".jpg", np.hstack([overlay, bev]))[1].tofile(str(out_dir / path.name))
+        desc = ", ".join(f"{v.det.class_name}:{v.distance_m:.1f}m[{v.method},{v.risk}]"
+                         for v in res.vehicles) or "không có xe"
+        print(f"[OK] {path.name[:40]}… {res.inference_ms:.0f}ms · {desc}")
+    print(f"     Ảnh kết quả: {out_dir}")
+
+
+if __name__ == "__main__":
+    cfg = AppConfig()
+    test_ipm(cfg)
+    test_lane(cfg)
+    test_thresholds()
+    test_camera_matrix()
+    test_database()
+    default_dir = ROOT.parent / "DEMO" / "Distance Estimation Model.v1i.yolov11" / "test" / "images"
+    test_pipeline(cfg, Path(sys.argv[1]) if len(sys.argv) > 1 else default_dir)
