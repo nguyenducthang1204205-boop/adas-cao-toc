@@ -5,21 +5,21 @@ Phương pháp chính: IPM - chiếu điểm tiếp xúc mặt đường sang h�
 Phương pháp dự phòng: Pinhole - d = H_thực · f / h_pixel (khi điểm nằm ngoài
 vùng IPM hợp lệ, ví dụ xe bị che khuất phần dưới hoặc quá xa).
 
-Khoảng cách được làm mượt theo từng track ID; tốc độ tiếp cận được ước lượng
-bằng hồi quy tuyến tính trên lịch sử khoảng cách ~1 giây gần nhất.
+Khoảng cách và tốc độ tiếp cận theo từng track ID lấy từ bộ lọc Kalman (kalman.py). Khung "coast"
+(tracker mất dấu) không có phép đo: chỉ dự đoán.
 """
 
 import math
-from collections import deque
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 import numpy as np
 
-from .config import CalibrationConfig, REAL_HEIGHTS_M, REAL_WIDTHS_M
-from .detector import Detection
-from .ipm import GroundPlaneMapper
-from .lane import LaneEstimate
+from adas.config import CalibrationConfig, REAL_HEIGHTS_M, REAL_WIDTHS_M
+from adas.detection.detector import Detection
+from adas.distance.ipm import GroundPlaneMapper
+from adas.distance.kalman import RATE_STD_REPORT, RangeKalman, measurement_sigma
+from adas.distance.lane import LaneEstimate
 
 
 @dataclass
@@ -35,16 +35,12 @@ class VehicleState:
 
 
 class _Track:
-    def __init__(self):
-        self.history = deque(maxlen=40)  # (t, d)
-        self.smoothed: Optional[float] = None
-        self.closing: Optional[float] = None
-        self.last_seen = 0.0
+    def __init__(self, kf: RangeKalman, t: float):
+        self.kf = kf
+        self.last_seen = t
 
 
 class DistanceEstimator:
-    EMA_ALPHA = 0.35          # Hệ số làm mượt khoảng cách
-    HISTORY_WINDOW_S = 1.0    # Cửa sổ ước lượng tốc độ tiếp cận
     MIN_CLOSING_MPS = 0.5     # Dưới mức này coi như không tiếp cận (TTC = None)
     TRACK_TIMEOUT_S = 2.0
 
@@ -80,7 +76,8 @@ class DistanceEstimator:
                 distance = max(distance, self.calib.max_range_m)
                 method = "Xa"
 
-            distance, closing = self._update_track(det.track_id, distance, t)
+            distance, closing = self._update_track(det.track_id, distance, t, far=method == "Xa",
+                                                   measured=det.source != "coast")
             ttc = distance / closing if (closing is not None and closing > self.MIN_CLOSING_MPS) else None
             if lane is not None:
                 in_lane = lane.contains(lateral, distance)
@@ -113,26 +110,24 @@ class DistanceEstimator:
         lateral = (cx - self.mapper.frame_w / 2) * d / f
         return float(d), float(lateral)
 
-    def _update_track(self, track_id: Optional[int], d: float, t: float):
+    def _update_track(self, track_id: Optional[int], d: float, t: float, far: bool = False,
+                      measured: bool = True):
+        """Kalman theo track: trả về (khoảng cách đã lọc, tốc độ tiếp cận m/s hoặc None khi chưa đủ tin)."""
         if track_id is None:
             return d, None
-
-        tr = self.tracks.setdefault(track_id, _Track())
-        tr.last_seen = t
-        tr.smoothed = d if tr.smoothed is None else (
-            self.EMA_ALPHA * d + (1 - self.EMA_ALPHA) * tr.smoothed)
-        tr.history.append((t, tr.smoothed))
-
-        # Hồi quy tuyến tính d(t) trên cửa sổ gần nhất -> tốc độ tiếp cận = -slope
-        recent = [(ti, di) for ti, di in tr.history if t - ti <= self.HISTORY_WINDOW_S]
-        if len(recent) >= 5 and recent[-1][0] - recent[0][0] >= 0.3:
-            ts = np.array([r[0] for r in recent])
-            ds = np.array([r[1] for r in recent])
-            slope = np.polyfit(ts - ts[0], ds, 1)[0]
-            closing = -float(slope)
-            tr.closing = closing if tr.closing is None else 0.5 * closing + 0.5 * tr.closing
-
-        return tr.smoothed, tr.closing
+        sigma = measurement_sigma(d, far)
+        tr = self.tracks.get(track_id)
+        if tr is None:
+            tr = self.tracks[track_id] = _Track(RangeKalman(d, t, sigma), t)
+        else:
+            tr.kf.predict(t)
+            if measured:
+                tr.kf.update(d, sigma)
+        if measured:
+            tr.last_seen = t
+        kf = tr.kf
+        closing = kf.closing_speed if kf.rate_std < RATE_STD_REPORT else None
+        return kf.distance, closing
 
     def _drop_stale(self, t: float) -> None:
         stale = [k for k, tr in self.tracks.items() if t - tr.last_seen > self.TRACK_TIMEOUT_S]

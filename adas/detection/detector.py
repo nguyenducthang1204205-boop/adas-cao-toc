@@ -15,6 +15,7 @@ class Detection:
     confidence: float
     class_name: str
     track_id: Optional[int] = None
+    source: str = "yolo"          # "yolo" | "track" (bám vết, có đo) | "coast" (mất dấu, chỉ dự đoán)
 
     @property
     def ground_point(self) -> tuple:

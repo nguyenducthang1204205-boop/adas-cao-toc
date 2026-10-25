@@ -21,7 +21,7 @@ from typing import Tuple
 import cv2
 import numpy as np
 
-from .config import CalibrationConfig
+from adas.config import CalibrationConfig
 
 
 class GroundPlaneMapper:

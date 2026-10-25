@@ -21,7 +21,7 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-from .ipm import GroundPlaneMapper
+from adas.distance.ipm import GroundPlaneMapper
 
 
 @dataclass
