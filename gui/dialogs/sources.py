@@ -9,10 +9,11 @@ from PySide6.QtWidgets import (
     QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-from adas.database import Database
-from adas.renderer import bgr_to_qimage
-from adas.sources import SOURCE_TYPE_VI, classify_source, find_cameras, normalize_source, probe_source
-from .widgets import ImageView, fit_to_screen
+from adas.storage.database import Database
+from adas.stream.sources import SOURCE_TYPE_VI, classify_source, find_cameras, normalize_source, probe_source
+from gui.rendering import bgr_to_qimage, icon
+from gui.theme import C
+from gui.widgets import ImageView, fit_to_screen
 
 
 class _Job(QThread):
@@ -60,6 +61,7 @@ class SourceEditDialog(QDialog):
         f.addRow("Loại:", self.kind)
         f.addRow("Ghi chú:", self.desc)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QDialogButtonBox.StandardButton.Ok).setObjectName("primary")
         bb.button(QDialogButtonBox.StandardButton.Ok).setText("Lưu")
         bb.button(QDialogButtonBox.StandardButton.Cancel).setText("Hủy")
         bb.accepted.connect(self._accept)
@@ -99,10 +101,13 @@ class SourceDialog(QDialog):
 
         root = QVBoxLayout(self)
         top = QHBoxLayout()
-        for text, slot in (("➕ Thêm file video", self._add_file), ("➕ Thêm camera / URL", self._add_other),
-                           ("✏ Sửa", self._edit), ("🗑 Xóa", self._delete),
-                           ("🔌 Kiểm tra kết nối", self._test), ("🔍 Dò camera USB", self._scan)):
+        for text, slot, ic in (("Thêm file video", self._add_file, "add_rounded"),
+                               ("Thêm camera / URL", self._add_other, "add_rounded"),
+                               ("Sửa", self._edit, "edit_outlined"), ("Xóa", self._delete, "delete_outline_rounded"),
+                               ("Kiểm tra kết nối", self._test, "cable_outlined"),
+                               ("Dò camera USB", self._scan, "search_rounded")):
             b = QPushButton(text)
+            b.setIcon(icon(ic, "text", 18))
             b.clicked.connect(slot)
             top.addWidget(b)
         top.addStretch(1)
@@ -122,7 +127,7 @@ class SourceDialog(QDialog):
         self.table.doubleClicked.connect(self._open)
         body.addWidget(self.table, 3)
         right = QVBoxLayout()
-        self.preview = ImageView("Bấm 🔌 Kiểm tra kết nối\nđể xem trước")
+        self.preview = ImageView("Bấm Kiểm tra kết nối\nđể xem trước")
         self.preview.setMinimumSize(280, 160)
         right.addWidget(self.preview, 1)
         self.info = QLabel()
@@ -138,7 +143,8 @@ class SourceDialog(QDialog):
         note.setObjectName("muted")
         note.setWordWrap(True)
         bottom.addWidget(note, 1)
-        open_btn = QPushButton("▶ Mở nguồn đã chọn")
+        open_btn = QPushButton("Mở nguồn đã chọn")
+        open_btn.setIcon(icon("play_arrow_rounded", "on_accent", 18))
         open_btn.setObjectName("primary")
         open_btn.clicked.connect(self._open)
         close = QPushButton("Đóng")
@@ -221,12 +227,13 @@ class SourceDialog(QDialog):
             return
         self.info.setText(f"Đang kết nối {r['uri']}…")
         self._run(probe_source, r["uri"], on_done=lambda res: self._show_probe(r, res),
-                  on_fail=lambda msg: self.info.setText(f"<span style='color:#eb3b3b'>✖ Không kết nối được: {msg}</span>"))
+                  on_fail=lambda msg: self.info.setText(
+                      f"<span style='color:{C['danger']}'>Không kết nối được: {msg}</span>"))
 
     def _show_probe(self, r, res):
         self.preview.set_image(bgr_to_qimage(res["frame"]))
         extra = f" · {res['frames']} khung" if res["frames"] > 1 else ""
-        self.info.setText(f"<span style='color:#2ecc71'>✔ Kết nối tốt</span> · {res['width']}×{res['height']} · "
+        self.info.setText(f"<span style='color:{C['safe']}'>Kết nối tốt</span> · {res['width']}×{res['height']} · "
                           f"{res['fps']} FPS{extra}")
 
     def _scan(self):

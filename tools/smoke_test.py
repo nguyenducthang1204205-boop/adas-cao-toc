@@ -16,10 +16,10 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from adas.ai_assistant import offline_advice  # noqa: E402
+from adas.assistant import offline_advice  # noqa: E402
 from adas.config import AppConfig, SafetyPolicy  # noqa: E402
-from adas.ipm import GroundPlaneMapper  # noqa: E402
-from adas.safety import (  # noqa: E402
+from adas.distance.ipm import GroundPlaneMapper  # noqa: E402
+from adas.alert.thresholds import (  # noqa: E402
     ROAD_CONDITIONS, compute_thresholds, condition_policy, legal_min_gap,
     recommended_speed_kmh, stopping_distance_m,
 )
@@ -44,7 +44,7 @@ def test_ipm(cfg: AppConfig):
 def test_lane(cfg: AppConfig):
     """Ảnh đường tổng hợp: làn hẹp/rộng khác nhau, xe lệch tâm, vạch đứt bên trái + làn bên cạnh."""
     import cv2
-    from adas.lane import EgoLaneDetector
+    from adas.distance.lane import EgoLaneDetector
 
     w, h = 1280, 720
     mapper = GroundPlaneMapper(cfg.calibration, (w, h))
@@ -82,6 +82,118 @@ def test_lane(cfg: AppConfig):
     assert all(det.update(blank) is None for _ in range(5)), "Đường không có vạch -> dùng hành lang cố định"
 
 
+def test_speed(cfg: AppConfig):
+    """Video tổng hợp: vạch đứt trôi về phía xe đúng v·Δt -> tốc độ đo được phải khớp v."""
+    import cv2
+    from adas.distance.lane import EgoLaneDetector
+    from adas.distance.ego_speed import EgoSpeedEstimator
+
+    w, h, fps = 1280, 720, 30.0
+    mapper = GroundPlaneMapper(cfg.calibration, (w, h))
+    rng = np.random.default_rng(1)
+
+    def quad(img, x0, y0, y1):
+        q = np.array([[x0 - 0.08, y0], [x0 + 0.08, y0], [x0 + 0.08, y1], [x0 - 0.08, y1]])
+        cv2.fillConvexPoly(img, np.round(mapper.ground_to_image(q) * 16).astype(np.int32),
+                           (235, 235, 235), cv2.LINE_AA, 4)
+
+    def frame(travel_m):
+        img = np.full((h, w, 3), 95, np.uint8)
+        img[: int(mapper.horizon_y) + 2] = (200, 180, 160)
+        img = np.clip(img + rng.normal(0, 6, img.shape), 0, 255).astype(np.uint8)
+        for n in range(-1, 8):                    # vạch đứt 3 m, chu kỳ 12 m, trôi theo quãng đường đã đi
+            y0 = n * 12.0 - travel_m % 12.0
+            if y0 + 3.0 > 0:
+                quad(img, -1.875, max(y0, 0.0), y0 + 3.0)
+        quad(img, 1.875, 0.0, 80.0)               # vạch liền: không cho thông tin chuyển động
+        return img
+
+    for v in (50.0, 80.0, 110.0):
+        lane, sp = EgoLaneDetector(mapper), EgoSpeedEstimator(mapper)
+        est = None
+        for i in range(45):
+            t = i / fps
+            img = frame(v / 3.6 * t)
+            est = sp.update(img, lane.update(img), t)
+        assert est is not None and abs(est - v) / v < 0.03, (v, est)
+        print(f"[OK] Tốc độ từ vạch đứt: thật {v:.0f} km/h -> đo được {est:.1f} km/h")
+    lane, sp = EgoLaneDetector(mapper), EgoSpeedEstimator(mapper)
+    still = frame(0.0)
+    for i in range(20):
+        est = sp.update(still, lane.update(still), i / fps)
+        assert est is None or est < 3, ("Xe đứng yên -> tốc độ ≈ 0", est)
+
+
+def test_kalman():
+    """Xe trước chạy đều 2 s rồi phanh 6 m/s²: Kalman phải bám tốc độ tiếp cận và không trễ quá 0,6 s."""
+    from adas.distance.kalman import RATE_STD_REPORT, RangeKalman, measurement_sigma
+    rng = np.random.default_rng(0)
+    lags, errs = [], []
+    for _ in range(50):
+        kf, lag = None, None
+        for i in range(180):
+            t = i / 30
+            d_true = 40.0 - (3 * (t - 2) ** 2 if t > 2 else 0.0)
+            z = d_true + rng.normal(0, measurement_sigma(d_true))
+            if kf is None:
+                kf = RangeKalman(z, t, measurement_sigma(z))
+            else:
+                kf.predict(t)
+                kf.update(z, measurement_sigma(z))
+            closing = kf.closing_speed if kf.rate_std < RATE_STD_REPORT else None
+            if lag is None and t > 2 and closing is not None and closing > 3:
+                lag = t - 2.5                       # tiếp cận thật vượt 3 m/s lúc t = 2,5 s
+            if 3 < t < 5 and closing is not None:
+                errs.append(abs(closing - 6 * (t - 2)))
+        lags.append(lag)
+    assert all(lag is not None for lag in lags), "Kalman không phát hiện được xe trước phanh"
+    assert np.mean(lags) < 0.6 and np.mean(errs) < 2.5, (np.mean(lags), np.mean(errs))
+    print(f"[OK] Kalman: phát hiện phanh 6 m/s² sau {np.mean(lags) * 1000:.0f} ms, "
+          f"sai số tốc độ tiếp cận {np.mean(errs):.2f} m/s")
+    # ngoại lai (một khung nhận nhầm) bị loại, không kéo lệch khoảng cách
+    kf = RangeKalman(30.0, 0.0, measurement_sigma(30.0))
+    for i in range(1, 30):
+        kf.predict(i / 30)
+        kf.update(30.0 if i != 15 else 60.0, measurement_sigma(30.0))
+    assert abs(kf.distance - 30.0) < 0.5, kf.distance
+
+
+def test_tracker():
+    """Xe tổng hợp trôi ngang và to dần (tiến lại gần): YOLO mỗi 6 khung, bám vết ở giữa sai < 1,5 px."""
+    import cv2
+    from adas.detection.detector import Detection
+    from adas.detection.tracking import TemplateTracker, to_work_gray, work_scale
+
+    rng = np.random.default_rng(3)
+    w, h = 1280, 720
+    bg = cv2.GaussianBlur(rng.integers(60, 140, (h, w)).astype(np.uint8), (0, 0), 3)
+    car = cv2.GaussianBlur(rng.integers(0, 255, (120, 160)).astype(np.uint8), (0, 0), 2)
+    tr, errs = TemplateTracker(), []
+    for i in range(60):
+        t = i / 30
+        s = 1.0 + 0.25 * t
+        bw, bh = int(round(160 * s)), int(round(120 * s))
+        x1, y1 = int(round(640 + 40 * t - bw / 2)), int(round(450 + 30 * t - bh))
+        img = bg.copy()
+        img[y1:y1 + bh, x1:x1 + bw] = cv2.resize(car, (bw, bh))
+        box = np.array([x1, y1, x1 + bw, y1 + bh], float)
+        gray = to_work_gray(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))
+        if i % 6 == 0:
+            tr.refresh([Detection(box, 0.9, "car", 7)], gray, t, work_scale(w))
+        else:
+            out = tr.track(gray, t)
+            assert len(out) == 1 and out[0].source == "track" and out[0].track_id == 7, out
+            errs.append(np.abs(out[0].bbox - box))
+    e = np.array(errs)
+    assert e.mean() < 1.0 and e[:, 3].max() < 1.5, e.mean(0)
+    print(f"[OK] Bám vết so khớp mẫu: sai số hộp trung bình {e.mean():.2f} px, đáy hộp tối đa {e[:, 3].max():.2f} px")
+    # YOLO bỏ sót 2 lần liên tiếp -> track bị bỏ (tránh "xe ma")
+    tr.refresh([], gray, 2.0, work_scale(w))
+    assert tr.tracks, "bỏ sót 1 lần vẫn phải bám tiếp"
+    tr.refresh([], gray, 2.2, work_scale(w))
+    assert not tr.tracks, "bỏ sót 2 lần liên tiếp phải bỏ track"
+
+
 def test_thresholds():
     p = SafetyPolicy()
     # Bảng quy định (mặt đường khô ráo) - kiểm tra đúng các mốc biên "trên ... đến ..."
@@ -94,6 +206,21 @@ def test_thresholds():
         print(f"[OK] {v:>3} km/h khô ráo: cảnh báo < {t.safe_m:5.1f} m, nguy hiểm < {t.danger_m:5.1f} m ({basis})")
     assert compute_thresholds(100, p).safe_m == 70.0
     assert compute_thresholds(130, p).over_speed_limit
+
+    # Ngưỡng tùy chỉnh theo dải tốc độ: chỉ đổi đúng dải đó, không bao giờ thấp hơn luật
+    custom = SafetyPolicy(band_gaps_m=[40.0, 30.0, 90.0, 100.0])
+    assert compute_thresholds(60, custom).safe_m == 40.0
+    assert compute_thresholds(70, custom).safe_m == 55.0          # 30 m < luật 55 m -> giữ 55 m
+    assert compute_thresholds(90, custom).safe_m == 90.0
+    assert compute_thresholds(110, custom).safe_m == 100.0
+    assert compute_thresholds(90, custom).legal_m == 70.0
+    assert compute_thresholds(50, custom).band_m is None
+    assert compute_thresholds(90, SafetyPolicy(band_gaps_m=[])).safe_m == 70.0   # dữ liệu hỏng -> luật
+    rain = condition_policy("heavy_rain", base=custom)
+    assert rain.band_gaps_m == custom.band_gaps_m                  # điều kiện đường không xóa ngưỡng dải
+    assert abs(compute_thresholds(90, rain).safe_m - 90.0 * 2.0) < 1e-6
+    assert offline_advice("trời mưa to", custom, 90).policy.band_gaps_m == custom.band_gaps_m
+    print("[OK] Ngưỡng theo dải tốc độ: 80–100 km/h đặt 90 m → cảnh báo < 90 m; đặt dưới luật bị nâng lên")
 
     # Điều kiện bất lợi: hệ số nhân một lần trên mức quy định (không tính trùng time-gap)
     for key, c in ROAD_CONDITIONS.items():
@@ -123,11 +250,29 @@ def test_thresholds():
     print(f"[OK] Offline AI: {r3.reply}")
 
 
+def test_alert():
+    """Chống nhiễu theo thời gian: nâng mức sau escalate_seconds dù xử lý 30 hay 10 khung/giây."""
+    from adas.alert.engine import AlertManager
+    from adas.config import AlertConfig
+    for fps in (30, 10):
+        am = AlertManager(AlertConfig(sound_enabled=False, escalate_seconds=0.1, hold_seconds=0.8))
+        t_up = None
+        for i in range(fps):
+            t = i / fps
+            if am.update("danger", t) == "danger" and t_up is None:
+                t_up = t
+        assert t_up is not None and 0.1 - 1e-6 <= t_up <= 0.1 + 1 / fps, (fps, t_up)
+        # một khung nhận nhầm đơn lẻ không bao giờ đủ để nâng mức
+        am.reset()
+        assert am.update("danger", 5.0) == "safe" and am.update("safe", 5.0 + 1 / fps) == "safe"
+        print(f"[OK] Chống nhiễu {fps} khung/s: nâng mức sau {t_up:.2f} s, khung nhầm đơn lẻ bị bỏ qua")
+
+
 def test_database():
     """CSDL trên file tạm: cấu hình, lịch sử, phiên, vi phạm, view thống kê, xóa dây chuyền."""
     import tempfile
     from dataclasses import asdict
-    from adas.database import Database
+    from adas.storage.database import Database
 
     with tempfile.TemporaryDirectory() as tmp:
         db = Database(Path(tmp) / "test.db")
@@ -232,14 +377,15 @@ def test_camera_matrix():
 
 
 def test_pipeline(cfg: AppConfig, image_dir: Path, n: int = 4):
-    from adas.detector import VehicleDetector
+    from adas.detection.detector import VehicleDetector
     from adas.pipeline import ADASPipeline
-    from adas.renderer import qimage_to_bgr, render_bev, render_overlay
-    from adas.sources import ImageSource
+    from gui.rendering import qimage_to_bgr, render_bev, render_overlay
+    from adas.stream.sources import ImageSource
     import cv2
     from PySide6.QtGui import QGuiApplication
 
-    _app = QGuiApplication.instance() or QGuiApplication(sys.argv)  # cần cho QFont
+    global _QT_APP   # giữ QGuiApplication sống suốt bài kiểm tra (QFont cần nó)
+    _QT_APP = QGuiApplication.instance() or QGuiApplication(sys.argv)
     m = cfg.model
     det = VehicleDetector(cfg.resolve_path(m.weights), cfg.resolve_path(m.fallback_weights), m.enabled_classes,
                           m.confidence, m.iou, m.imgsz, m.device)
@@ -272,7 +418,11 @@ if __name__ == "__main__":
     cfg = AppConfig()
     test_ipm(cfg)
     test_lane(cfg)
+    test_speed(cfg)
+    test_kalman()
+    test_tracker()
     test_thresholds()
+    test_alert()
     test_camera_matrix()
     test_database()
     default_dir = ROOT.parent / "DEMO" / "Distance Estimation Model.v1i.yolov11" / "test" / "images"

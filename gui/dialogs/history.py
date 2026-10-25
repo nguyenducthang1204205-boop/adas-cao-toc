@@ -14,8 +14,11 @@ from PySide6.QtWidgets import (
 )
 
 from adas.config import CLASS_LABELS_VI
-from adas.database import APP_DIR, DB_PATH, Database
-from .widgets import LEVEL_COLOR, LEVEL_TEXT_VI, ImageView, fit_to_screen
+from adas.paths import APP_DIR, DB_PATH
+from adas.storage.database import Database
+from gui.rendering import icon
+from gui.theme import C
+from gui.widgets import LEVEL_COLOR, LEVEL_TEXT_VI, ImageView, fit_to_screen
 
 SOURCE_TYPE_VI = {"video": "Video", "camera": "Camera", "stream": "Luồng IP", "image": "Ảnh"}
 ALL_SESSIONS = -1   # khóa của dòng "Tất cả phiên"
@@ -158,7 +161,7 @@ class HistoryDialog(QDialog):
         btns.addStretch(1)
         btns.addWidget(open_dir)
         vl.addLayout(btns)
-        tabs.addTab(vt, "🚨 Nhật ký vi phạm")
+        tabs.addTab(vt, icon("receipt_long_outlined", "accent", 18), "Nhật ký vi phạm")
 
         # ---------------- Tab lịch sử cấu hình ----------------
         ct = QWidget()
@@ -174,7 +177,7 @@ class HistoryDialog(QDialog):
         restore.clicked.connect(self._restore)
         cr.addWidget(restore)
         cl.addLayout(cr, 3)
-        tabs.addTab(ct, "⚙ Lịch sử cấu hình")
+        tabs.addTab(ct, icon("tune_outlined", "accent", 18), "Lịch sử cấu hình")
 
         # ---------------- Tab ma trận camera ----------------
         mt = QWidget()
@@ -187,7 +190,7 @@ class HistoryDialog(QDialog):
         self.calib_text.setReadOnly(True)
         self.calib_text.setStyleSheet("font-family: Consolas, monospace;")
         ml.addWidget(self.calib_text, 2)
-        tabs.addTab(mt, "📷 Ma trận camera")
+        tabs.addTab(mt, icon("photo_camera_outlined", "accent", 18), "Ma trận camera")
 
         close = QPushButton("Đóng")
         close.clicked.connect(self.accept)
@@ -221,8 +224,8 @@ class HistoryDialog(QDialog):
             ([c["id"], c["created_at"], c["source_name"] or "(chung)", METHOD_VI.get(c["method"], c["method"]),
               f"{c['frame_width']}×{c['frame_height']}", _fmt(c["focal_px"], "{:.0f}"),
               _fmt(c["camera_height_m"], "{:.2f}"), _fmt(c["pitch_deg"], "{:+.1f}"),
-              _fmt(c["horizon_y"], "{:.0f}"), "✔" if c["active"] else ""],
-             c["id"], 9, "#2ecc71")
+              _fmt(c["horizon_y"], "{:.0f}"), "Đang dùng" if c["active"] else ""],
+             c["id"], 9, C["safe"])
             for c in self._calibs])
         # Mặc định chọn phiên mới nhất (dòng 1); dòng 0 là "Tất cả phiên"
         self.sessions.selectRow(1 if self.sessions.rowCount() > 1 else 0)
@@ -332,8 +335,8 @@ class HistoryDialog(QDialog):
                 f"cao {_fmt(c['camera_height_m'], '{:.3f}')} m · chúc {_fmt(c['pitch_deg'], '{:+.2f}')}° · "
                 f"sau đầu xe {_fmt(c['camera_offset_m'], '{:.2f}')} m\n\n"
                 + mat("K - ma trận nội tham số", c["intrinsic_matrix"], "{:>10.2f}")
-                + mat("H - ma trận IPM (pixel → mặt đường, m)", c["homography_matrix"])
-                + mat("R - ma trận quay (mặt đường → camera)", c["rotation_matrix"], "{:>9.4f}")
+                + mat("H - ma trận IPM (từ pixel sang mặt đường, m)", c["homography_matrix"])
+                + mat("R - ma trận quay (từ mặt đường sang camera)", c["rotation_matrix"], "{:>9.4f}")
                 + "\nTham số hiệu chỉnh:\n" + json.dumps(params, ensure_ascii=False, indent=2)
                 + (f"\n\nGhi chú:\n{c['note']}" if c["note"] else ""))
         self.calib_text.setPlainText(text)

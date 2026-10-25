@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from adas.config import AppConfig  # noqa: E402
-from adas.database import DB_PATH, SCHEMA_VERSION, Database  # noqa: E402
+from adas.paths import DB_PATH  # noqa: E402
+from adas.storage.database import SCHEMA_VERSION, Database
 
 
 def main():

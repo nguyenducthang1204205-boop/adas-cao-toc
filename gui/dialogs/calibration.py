@@ -13,19 +13,19 @@ from typing import Optional
 
 import numpy as np
 from PySide6.QtCore import QPointF, Qt, QThread, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
     QInputDialog, QLabel, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QVBoxLayout,
     QWidget,
 )
 
-from adas.autocalib import auto_calibrate
 from adas.config import CalibrationConfig
-from adas.ipm import GroundPlaneMapper
-from adas.renderer import bgr_to_qimage
-from adas.sources import IMAGE_EXTS
-from .widgets import ImageView, fit_to_screen
+from adas.distance.autocalib import auto_calibrate
+from adas.distance.ipm import GroundPlaneMapper
+from adas.stream.sources import IMAGE_EXTS
+from gui.rendering import bgr_to_qimage, font, icon
+from gui.widgets import ImageView, fit_to_screen
 
 POINT_NAMES = ["1 · Gần, trái", "2 · Gần, phải", "3 · Xa, phải", "4 · Xa, trái"]
 
@@ -107,9 +107,7 @@ class CalibrationView(ImageView):
             p.setPen(QPen(QColor(0, 220, 255), 2))
             poly = QPolygonF(pts)
             p.drawPolygon(poly) if len(pts) == 4 else p.drawPolyline(poly)
-        f = QFont("Segoe UI")
-        f.setPixelSize(13)
-        f.setBold(True)
+        f = font(13, 700)
         p.setFont(f)
         fm = p.fontMetrics()
         for i, pt in enumerate(pts):
@@ -143,9 +141,9 @@ class CalibrationDialog(QDialog):
         outer.addLayout(root, 1)
         left = QVBoxLayout()
         guide = QLabel(
-            "<b>Cách làm:</b> Nếu đang mở video, bấm <b>🤖 Tự động căn chỉnh</b> là xong. "
+            "<b>Cách làm:</b> Nếu đang mở video, bấm <b>Tự động căn chỉnh</b> là xong. "
             "Nếu muốn tự làm: chấm 4 điểm lên <b>2 vạch kẻ của làn xe mình đang chạy</b> theo thứ tự "
-            "<b>gần-trái → gần-phải → xa-phải → xa-trái</b>, rồi nhập số đo thực tế ở bên phải. "
+            "<b>gần-trái, gần-phải, xa-phải, xa-trái</b>, rồi nhập số đo thực tế ở bên phải. "
             "Căn đúng khi ở ô <b>Nhìn từ trên xuống</b>, hai vạch làn <b>song song và thẳng đứng</b>.")
         guide.setWordWrap(True)
         left.addWidget(guide)
@@ -153,8 +151,9 @@ class CalibrationDialog(QDialog):
         self.view.set_image(bgr_to_qimage(frame))
         left.addWidget(self.view, 1)
         btns = QHBoxLayout()
-        auto = QPushButton("🤖 Tự động căn chỉnh")
+        auto = QPushButton("Tự động căn chỉnh")
         auto.setObjectName("primary")
+        auto.setIcon(icon("auto_fix_high_outlined", "on_accent", 18))
         auto.setToolTip("Phần mềm tự dò vạch kẻ đường trong video để tính vị trí, độ cao và góc camera")
         auto.setEnabled(self.video_path is not None)
         if self.video_path is None:
@@ -179,8 +178,7 @@ class CalibrationDialog(QDialog):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(right_widget)
-        scroll.setMinimumWidth(340)
-        scroll.setMaximumWidth(420)
+        scroll.setMaximumWidth(480)
         box = QGroupBox("Số đo thực tế trên mặt đường")
         form = QFormLayout(box)
         cam_box = QGroupBox("Camera và vùng đo")
@@ -192,11 +190,11 @@ class CalibrationDialog(QDialog):
         self.max_range = self._spin(self.calib.max_range_m, 20, 300, " m", 0)
         self.vfov = self._spin(self.calib.camera_vfov_deg, 20, 120, " °", 1)
         self.offset = self._spin(2.0, 0, 5, " m", 1)
-        self.width.setToolTip("Khoảng cách giữa 2 vạch kẻ hai bên làn (điểm 1 ↔ 2). Làn cao tốc Việt Nam: 3,75 m")
+        self.width.setToolTip("Khoảng cách giữa 2 vạch kẻ hai bên làn (giữa điểm 1 và 2). Làn cao tốc Việt Nam: 3,75 m")
         self.length.setToolTip("Khoảng cách dọc đường từ 2 điểm gần (1, 2) tới 2 điểm xa (3, 4)")
         self.near.setToolTip("Khoảng cách từ đầu xe mình tới đường nối 2 điểm gần (1, 2)")
         self.lane.setToolTip("Xe phía trước lệch khỏi giữa làn không quá khoảng này (mỗi bên) "
-                             "thì được coi là cùng làn với xe mình. Làn 3,75 m → khoảng 1,9 m")
+                             "thì được coi là cùng làn với xe mình. Làn 3,75 m: khoảng 1,9 m")
         self.max_range.setToolTip("Xe ở xa hơn khoảng này chỉ được ghi là \"ở xa\", không đo chính xác")
         self.vfov.setToolTip("Góc mở theo chiều dọc của ống kính camera hành trình. "
                              "Chỉ dùng khi không đo được bằng cách khác")
@@ -228,10 +226,13 @@ class CalibrationDialog(QDialog):
         self.info.setWordWrap(True)
         pl.addWidget(self.info)
         right.addWidget(prev, 1)
+        # đủ rộng cho nhãn + ô số (không cắt mép khi không có thanh cuộn ngang)
+        scroll.setMinimumWidth(min(right_widget.minimumSizeHint().width() + 16, 480))
         root.addWidget(scroll, 1)
 
         # Hàng nút cố định ở đáy hộp thoại: luôn nhìn thấy "Áp dụng" / "Hủy"
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QDialogButtonBox.StandardButton.Ok).setObjectName("primary")
         bb.button(QDialogButtonBox.StandardButton.Ok).setText("Áp dụng")
         bb.button(QDialogButtonBox.StandardButton.Cancel).setText("Hủy")
         bb.accepted.connect(self._accept)
@@ -352,7 +353,7 @@ class CalibrationDialog(QDialog):
         self.method, self.note = "auto", rep.summary()
         self._auto_summary = "<b>Kết quả tự động căn chỉnh:</b>\n" + rep.summary()
         if not rep.depth_from_motion:
-            self._auto_summary += "\n⚠ Không đo được độ xa từ chuyển động của vạch kẻ - khoảng cách có thể sai lệch."
+            self._auto_summary += "\nLưu ý: không đo được độ xa từ chuyển động của vạch kẻ - khoảng cách có thể sai lệch."
         self.view.update()
         self._update_preview()
 

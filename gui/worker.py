@@ -13,13 +13,13 @@ import cv2
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
 
+from adas.alert.violations import ViolationRecorder
 from adas.config import AppConfig
-from adas.database import Database
-from adas.detector import VehicleDetector
+from adas.detection.detector import VehicleDetector
 from adas.pipeline import ADASPipeline
-from adas.renderer import qimage_to_bgr, render_bev, render_overlay, vehicle_label
-from adas.sources import VideoFileSource, classify_source, open_source
-from adas.violations import ViolationRecorder
+from adas.storage.database import Database
+from adas.stream.sources import VideoFileSource, classify_source, open_source
+from gui.rendering import qimage_to_bgr, render_bev, render_overlay, vehicle_label
 
 
 class ProcessingWorker(QThread):
@@ -28,7 +28,7 @@ class ProcessingWorker(QThread):
     session_started = Signal(int)
     status = Signal(str)
     failed = Signal(str)
-    progress = Signal(int, int)                  # khung hiện tại, tổng số khung
+    progress = Signal(int, int, float)           # khung hiện tại, tổng số khung, fps của video
 
     def __init__(self, cfg: AppConfig, source_spec: str, record: bool = False,
                  source_id: Optional[int] = None):
@@ -125,9 +125,10 @@ class ProcessingWorker(QThread):
 
                 # Alert Engine - ghi nhật ký vi phạm vào CSDL
                 t_log = time.perf_counter()
-                events = recorder.update(result, t, cfg.speed_kmh, cfg.policy.condition,
+                events = recorder.update(result, t, result.speed_kmh, cfg.policy.condition,
                                          lambda path: self._save_snapshot(
-                                             render_overlay(frame, result, self.pipeline.mapper, cfg, fps), path))
+                                             render_overlay(frame, result, self.pipeline.mapper, cfg, fps,
+                                                            info=True), path))
                 result.timings_ms["alert"] += (time.perf_counter() - t_log) * 1000
 
                 fps_n += 1
@@ -137,7 +138,8 @@ class ProcessingWorker(QThread):
 
                 # [GUI] vẽ lớp phủ + Bird's-Eye View rồi gửi sang luồng giao diện
                 t_gui = time.perf_counter()
-                overlay = render_overlay(frame, result, self.pipeline.mapper, cfg, fps)
+                # video ghi ra không có cột thông tin bên phải -> vẽ thêm khung thông số vào khung hình
+                overlay = render_overlay(frame, result, self.pipeline.mapper, cfg, fps, info=writer is not None)
                 bev = render_bev(frame, result, self.pipeline.mapper, cfg)
                 result.timings_ms["gui"] = (time.perf_counter() - t_gui) * 1000
                 if writer is not None:
@@ -145,7 +147,7 @@ class ProcessingWorker(QThread):
 
                 self.frame_ready.emit(overlay, bev, self._stats(result, fps))
                 if getattr(source, "total_frames", 0) > 1:
-                    self.progress.emit(getattr(source, "frame_idx", 0), source.total_frames)
+                    self.progress.emit(getattr(source, "frame_idx", 0), source.total_frames, float(source.fps))
                 for ev in events:
                     if ev["action"] == "open":
                         ev.update(self._event(result))
@@ -194,13 +196,18 @@ class ProcessingWorker(QThread):
         return {
             "fps": fps,
             "inference_ms": result.inference_ms,
+            "detected": result.detected,
+            "stride": result.stride,
             "timings_ms": dict(result.timings_ms),
             "level": result.level,
+            "speed_kmh": result.speed_kmh,
+            "speed_auto": result.speed_measured,
             "n_vehicles": len(result.vehicles),
             "safe_m": thr.safe_m if thr else None,
             "danger_m": thr.danger_m if thr else None,
             "lead_distance": lead.distance_m if lead else None,
             "lead_ttc": lead.ttc_s if lead else None,
+            "lead_risk": lead.risk if lead else None,
             "lead_closing": lead.closing_speed_mps if lead else None,
             "lead_class": vehicle_label(lead.det.class_name) if lead else None,
             "lead_id": lead.det.track_id if lead else None,
