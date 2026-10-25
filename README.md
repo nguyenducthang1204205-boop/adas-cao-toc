@@ -24,26 +24,61 @@ hoặc key lỗi, trợ lý tự quay về chế độ offline nên phần mềm
 
 ## Cấu trúc
 
+Mã chia theo đúng sơ đồ kiến trúc của đề cương (PI 2.2):
+**Video Stream → YOLOv11 Detection → IPM Distance Calculation → Alert Engine → GUI**.
+
 ```
-main.py                    Điểm khởi chạy
-adas/                      Lõi xử lý
-  detector.py              YOLOv11 + ByteTrack (phát hiện, phân loại, bám vết)
-  ipm.py                   Biến đổi phối cảnh ngược: ảnh -> mặt đường (mét), ảnh BEV
-  distance.py              Khoảng cách, làn xe, tốc độ tiếp cận, TTC (+ dự phòng Pinhole)
-  safety.py                Ngưỡng an toàn theo tốc độ (time-gap + bảng luật + hệ số điều kiện)
-  alert.py                 Chống nhiễu cảnh báo + âm thanh
-  ai_assistant.py          Trợ lý AI (Claude, structured output) + tư vấn offline
-  pipeline.py              Ghép các bước cho 1 khung hình
-  renderer.py              Vẽ khung, nhãn tiếng Việt, vùng nguy hiểm, Bird's-Eye View
-  sources.py               Nguồn: file video, camera USB/RTSP, ảnh
-  database.py              CSDL SQLite: cấu hình, lịch sử cấu hình, phiên giám sát, vi phạm
-  violations.py            Ghi nhật ký vi phạm theo đợt + ảnh bằng chứng
-gui/                       Giao diện PySide6 (cửa sổ chính, hiệu chỉnh IPM, cài đặt, tra cứu CSDL)
+main.py                    Điểm khởi chạy (chỉ đọc tham số, gọi gui.app.run)
+adas/                      Lõi xử lý - không phụ thuộc Qt
+  stream/sources.py        [1] Nguồn: file video, camera USB, camera IP/RTSP, ảnh
+  detection/               [2] YOLOv11 Detection
+    detector.py              YOLOv11 + ByteTrack (phát hiện, phân loại, bám vết)
+    tracking.py              Bám vết dày bằng so khớp mẫu giữa các lần YOLO
+  distance/                [3] IPM Distance Calculation
+    ipm.py                   Biến đổi phối cảnh ngược: ảnh -> mặt đường (mét)
+    autocalib.py             Tự căn chỉnh camera (điểm tụ + vạch đứt)
+    lane.py                  Nhận diện làn đang đi
+    ego_speed.py             Tự đo tốc độ xe chủ từ vạch kẻ đứt
+    kalman.py                Lọc Kalman khoảng cách / tốc độ tiếp cận
+    estimator.py             Khoảng cách, làn, tốc độ tiếp cận, TTC (+ dự phòng Pinhole)
+  alert/                   [4] Alert Engine
+    thresholds.py            Ngưỡng an toàn theo dải tốc độ + điều kiện đường
+    engine.py                Chống nhiễu cảnh báo + âm thanh
+    violations.py            Ghi nhật ký vi phạm theo đợt + ảnh bằng chứng
+  assistant/               Trợ lý AI gợi ý ngưỡng (PI 3.4)
+    offline.py               Luật từ khóa tiếng Việt (mặc định, không cần Internet)
+    prompt.py, service.py    Claude (structured output), tự quay về offline khi lỗi
+  storage/database.py      CSDL SQLite: cấu hình, nguồn, ma trận camera, phiên, vi phạm
+  pipeline.py              Ghép tầng [2] -> [4] cho một khung hình
+  config.py                Cấu hình dùng chung (lưu trong CSDL)
+  paths.py                 Đường dẫn ứng dụng (chạy từ mã nguồn hoặc bản .exe)
+gui/                       [5] GUI - PySide6
+  app.py, main_window.py   Khởi tạo ứng dụng, cửa sổ giám sát
+  worker.py                Luồng xử lý nền (QThread)
+  dialogs/                 Nguồn video, căn chỉnh IPM, cài đặt ngưỡng, nhật ký vi phạm
+  widgets/                 Các vùng của màn hình giám sát
+  rendering/               Lớp phủ cảnh báo + Bird's-Eye View (QPainter, vẽ được tiếng Việt)
+  theme.py, styles.py      Hệ thiết kế "Night Drive" (dùng chung với app Android)
+assets/                    Font Be Vietnam Pro + Material Icons, biểu tượng app
+tools/                     smoke_test.py (kiểm thử), init_db.py, build_exe.py (đóng gói), xuất mô hình mobile
+mobile/android/            App Android (Kotlin + Jetpack Compose) - xem mobile/README.md
 models/best.pt             YOLOv11n đã huấn luyện (Jeepney, bus, car, motorcycle, truck)
 data/adas.db               Cơ sở dữ liệu (tự tạo; hoặc: python tools/init_db.py)
 data/snapshots/            Ảnh bằng chứng vi phạm (session_<mã phiên>/violation_<mã>.jpg)
-outputs/                   Video kết quả khi bật ⏺ Ghi video
+outputs/                   Video kết quả khi bật Ghi video
 ```
+
+## Đóng gói ứng dụng desktop (PI 4.1)
+
+```bash
+pip install pyinstaller
+python tools/build_exe.py          # -> dist/ADAS/ADAS.exe (+ models/, assets/, data/ cạnh exe)
+python tools/build_exe.py --zip    # thêm dist/ADAS_win64.zip để mang sang máy khác
+```
+
+Thư mục `dist/ADAS` chạy được trên Windows 64-bit không cần cài Python (khoảng 4,6 GB vì có PyTorch CUDA).
+CSDL và ảnh vi phạm nằm trong `dist/ADAS/data`. Máy bật *Smart App Control* sẽ chặn exe chưa ký số: ký số
+file exe, hoặc chạy trên máy tắt tính năng này.
 
 ## Phương pháp
 
@@ -67,7 +102,7 @@ chuyển sang phương pháp dự phòng Pinhole: `d = H_thực · f / h_pixel`,
 Khoảng cách từng track được làm mượt EMA; tốc độ tiếp cận là hệ số góc hồi quy tuyến tính
 d(t) trên cửa sổ 1 giây. `TTC = d / v_tiếp_cận` (chỉ khi v_tiếp_cận > 0,5 m/s).
 
-### 4. Ngưỡng an toàn theo tốc độ (`adas/safety.py`)
+### 4. Ngưỡng an toàn theo tốc độ (`adas/alert/thresholds.py`)
 
 **Mặt đường khô ráo - theo quy định của Bộ GTVT:**
 
@@ -112,11 +147,11 @@ hình - so sánh khoảng cách với ngưỡng luôn chạy cục bộ nên c�
 
 | Use case | Chức năng trong ứng dụng |
 |---|---|
-| **UC1. Quản lý nguồn video/camera** | 📂 Mở video · 🖼 Mở ảnh · 📷 Camera (USB/RTSP) · **🗂 Nguồn**: danh sách nguồn lưu CSDL - thêm / sửa / xóa, 🔌 kiểm tra kết nối (xem trước, độ phân giải, FPS), 🔍 dò camera USB, mở nguồn · ▶ Bắt đầu / ⏸ Tạm dừng / ⏹ Dừng |
-| **UC2. Cấu hình thông số IPM** | 📐 Căn chỉnh camera: 🤖 tự động căn chỉnh hoặc đặt 4 điểm + kích thước thực, xem trước Bird's-Eye View, điểm mặc định · lưu CSDL **riêng cho từng nguồn** và tự nạp lại khi mở nguồn |
-| **UC3. Cấu hình ngưỡng cảnh báo** | Thanh tốc độ (ngưỡng theo quy định) · ⚙ Cài đặt → Ngưỡng an toàn (điều kiện đường, hệ số, μ, tầm nhìn, TTC) · 🤖 Trợ lý AI · ⚙ Cài đặt → Cảnh báo (bật/tắt, 🔊 nghe thử, chống nhiễu) · khôi phục mặc định / từ lịch sử |
-| **UC4. Giám sát realtime & cảnh báo** | YOLOv11 + ByteTrack, khoảng cách IPM, TTC, đổi màu khung, vùng nguy hiểm trên mặt đường, banner + viền nhấp nháy, âm thanh, Bird's-Eye View, thẻ trạng thái, ⏺ ghi video |
-| **UC5. Quản lý nhật ký cảnh báo** | Tự ghi vi phạm (theo đợt, kèm ảnh) · 📋 Nhật ký vi phạm (phiên hiện tại) · **🗄 CSDL**: xem theo phiên / tất cả phiên, lọc theo thời gian - mức - loại xe, xem ảnh bằng chứng, thống kê, xuất CSV, xóa vi phạm / xóa phiên |
+| **UC1. Quản lý nguồn video/camera** | Nút chọn nguồn trên thanh tiêu đề (hoặc màn hình hướng dẫn 3 bước): 📂 Mở video · 📷 Camera trực tiếp (USB/RTSP) · 🖼 Mở ảnh · các nguồn dùng gần đây · **🗂 Quản lý nguồn**: danh sách nguồn lưu CSDL - thêm / sửa / xóa, 🔌 kiểm tra kết nối (xem trước, độ phân giải, FPS), 🔍 dò camera USB, mở nguồn · ▶ Bắt đầu / ⏹ Dừng (một nút) · ⏸ Tạm dừng trên thanh phát |
+| **UC2. Cấu hình thông số IPM** | 📐 Căn chỉnh camera (thanh tiêu đề, hoặc nút *Căn chỉnh ngay* trên thanh nhắc khi nguồn chưa căn chỉnh): 🤖 tự động căn chỉnh hoặc đặt 4 điểm + kích thước thực, xem trước Bird's-Eye View, điểm mặc định · lưu CSDL **riêng cho từng nguồn** và tự nạp lại khi mở nguồn |
+| **UC3. Cấu hình ngưỡng cảnh báo** | Thẻ *Tốc độ xe của bạn* (tự đo từ video, hoặc 4 nấc chọn tay theo bảng quy định) · thẻ *Điều kiện đường* (nút nhanh: khô ráo, mưa, sương mù, trơn trượt, ban đêm, chở nặng, mệt mỏi · ↺ Mặc định) · ⚙ Cài đặt → Ngưỡng an toàn (điều kiện đường, hệ số, μ, tầm nhìn, TTC) · 🤖 Trợ lý AI · ⚙ Cài đặt → Cảnh báo (bật/tắt, 🔊 nghe thử, chống nhiễu) · khôi phục mặc định / từ lịch sử |
+| **UC4. Giám sát realtime & cảnh báo** | YOLOv11 + ByteTrack, khoảng cách IPM, TTC, đổi màu khung, vùng nguy hiểm trên mặt đường, banner + viền nhấp nháy, âm thanh, Bird's-Eye View (cạnh video hoặc ô nổi, bật/tắt được), thẻ *Xe phía trước* (khoảng cách, thanh đo so với ngưỡng, TTC, tốc độ tiếp cận), thanh phát (tiến độ, thời gian), ⏺ ghi video |
+| **UC5. Quản lý nhật ký cảnh báo** | Tự ghi vi phạm (theo đợt, kèm ảnh) · tab 📋 Vi phạm (phiên hiện tại) · **🗄 Lịch sử**: xem theo phiên / tất cả phiên, lọc theo thời gian - mức - loại xe, xem ảnh bằng chứng, thống kê, xuất CSV, xóa vi phạm / xóa phiên |
 
 ## Cơ sở dữ liệu (`data/adas.db`, SQLite)
 
@@ -125,7 +160,7 @@ python tools/init_db.py          # khởi tạo lược đồ + nạp cấu hìn
 python tools/init_db.py --reset  # sao lưu CSDL cũ (adas_<thời gian>.db.bak) rồi tạo mới
 ```
 Ứng dụng tự khởi tạo CSDL ở lần chạy đầu và tự nhập `config/settings.json` cũ (đổi tên thành
-`settings.imported.json`). Tra cứu trong ứng dụng: **🗄 CSDL** (hoặc tab 📋 Nhật ký vi phạm → Lịch sử CSDL).
+`settings.imported.json`). Tra cứu trong ứng dụng: **🗄 Lịch sử** trên thanh tiêu đề (hoặc tab 📋 Vi phạm → 🗄 Lịch sử).
 Có thể mở file bằng DB Browser for SQLite để xem/truy vấn trực tiếp.
 
 Sơ đồ kiến trúc, sơ đồ luồng và ERD đầy đủ: [docs/THIET_KE_HE_THONG.md](docs/THIET_KE_HE_THONG.md).
@@ -166,7 +201,7 @@ SELECT * FROM v_session_summary ORDER BY id DESC;
 Cấu hình mặc định chỉ là ước lượng; nếu chưa hiệu chỉnh, đường chân trời sai sẽ làm khoảng cách
 sai lệch lớn (xe xa có thể hiện số nhỏ hơn xe gần).
 
-### Tự động (khuyến nghị) - `adas/autocalib.py`
+### Tự động (khuyến nghị) - `adas/distance/autocalib.py`
 Mở video → **📐 Căn chỉnh camera → 🤖 Tự động căn chỉnh** → nhập tốc độ trung bình của xe trong video
 (số km/h in trên video camera hành trình). Mô hình mặt đường phẳng `Y(v) = K/(v − v₀)`:
 
@@ -189,3 +224,23 @@ dài 2,9 m, chu kỳ 8,4 m. Trên cả 1800 khung, không có cặp xe nào bị
 
 Giới hạn: IPM giả thiết mặt đường phẳng; ở khoảng cách > 80-100 m mỗi pixel tương ứng nhiều mét
 nên sai số tăng. Dốc, cua gắt, xe bị che phần dưới cũng làm giảm độ chính xác.
+
+## Tự đo tốc độ xe từ video - `adas/distance/ego_speed.py`
+
+Không cần GPS/OBD. Khi xe chạy với tốc độ `v`, vạch kẻ đứt trên mặt đường trôi về phía xe đúng `v·Δt` mét.
+Phần mềm lấy mẫu độ sáng dọc theo vạch làn (đã nhận diện ở `lane.py`) theo khoảng cách thực 5-26 m,
+so hồ sơ "có sơn - khoảng hở" giữa khung hiện tại và khung cách ~0,1 s (tương quan chuẩn hóa, nội suy
+dưới mẫu) → `v = độ dịch / Δt`, lấy trung vị trong 1 giây. Vạch liền không có thông tin chuyển động dọc nên
+bị bỏ qua; khi chưa đo được (không thấy vạch đứt, ảnh tĩnh) dùng tốc độ chọn tay.
+Bật/tắt: ô **Tự đo từ video** trên thẻ *Tốc độ xe của bạn* (hoặc ⚙ Cài đặt → Chung). Bấm một nấc tốc độ
+hoặc nói tốc độ với Trợ lý AI ("tôi chạy 90 km/h") = chuyển sang chọn tay.
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Video tổng hợp, tốc độ biết chính xác 50 / 80 / 110 km/h | 50,1 / 79,9 / 109,9 km/h (`smoke_test.test_speed`) |
+| Video thật (VIETMAP S720), so với tốc độ GPS in trên video (71-77 km/h), hiệu chỉnh **tự động** | sai trung bình −4 km/h (≈ −6 %), có số đo ở 99 % khung |
+| Cùng video, hiệu chỉnh **thủ công** đang lưu | 53-60 km/h (thấp hơn ≈ 25 %) |
+
+Tốc độ đo được **chỉ đúng khi thang chiều sâu của hiệu chỉnh IPM đúng**: sai bao nhiêu % chiều sâu thì sai
+bấy nhiêu % tốc độ - và khoảng cách hiển thị cũng sai đúng chừng đó. Vì vậy tốc độ đo lệch xa tốc độ
+thật (đồng hồ xe, GPS) là dấu hiệu cần căn chỉnh lại camera (nên dùng Tự động căn chỉnh).
