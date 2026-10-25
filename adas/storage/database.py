@@ -22,10 +22,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
-from .sources import normalize_source
+from adas.stream.sources import normalize_source
 
-APP_DIR = Path(__file__).resolve().parent.parent
-DB_PATH = APP_DIR / "data" / "adas.db"
+from adas.paths import DB_PATH
 SCHEMA_VERSION = 3
 
 SCHEMA = """
@@ -151,7 +150,7 @@ def now_str() -> str:
 
 def _probe_size(uri: str):
     """Kích thước khung của nguồn (dùng khi nâng cấp CSDL); mặc định 1280x720 nếu không mở được."""
-    from .sources import read_first_frame
+    from adas.stream.sources import read_first_frame
     frame = read_first_frame(uri)
     return (frame.shape[1], frame.shape[0]) if frame is not None else (1280, 720)
 
@@ -222,8 +221,8 @@ class Database:
 
     @staticmethod
     def _insert_calibration(con, source_id, params: dict, frame_size, method: str, note: str) -> int:
-        from .config import CalibrationConfig, _from_dict
-        from .ipm import GroundPlaneMapper
+        from adas.config import CalibrationConfig, _from_dict
+        from adas.distance.ipm import GroundPlaneMapper
         m = GroundPlaneMapper(_from_dict(CalibrationConfig, params), frame_size).model
         dump = lambda v: json.dumps(v) if v is not None else None  # noqa: E731
         cur = con.execute(

@@ -8,6 +8,8 @@ Ngưỡng khoảng cách an toàn theo tốc độ và điều kiện đường.
        100 < V <= 120 km/h    -> tối thiểu 100 m
    V < 60 km/h: quy định để người lái tự chủ động giữ khoảng cách phù hợp với mật độ
    phương tiện và tình hình giao thông -> hệ thống ƯỚC TÍNH bằng quy tắc 2 giây (d = v·2s).
+   Người dùng tùy chỉnh ngưỡng cảnh báo cho từng dải tốc độ (SafetyPolicy.band_gaps_m,
+   time_gap_s); ngưỡng của mỗi dải không bao giờ thấp hơn mức quy định ở trên.
 
 2. Điều kiện bất lợi (mưa, sương mù, ban đêm, trơn trượt...): quy định chỉ yêu cầu giữ
    khoảng cách LỚN HƠN bảng trên, không nêu con số. Hệ thống ước tính hệ số nhân dựa trên
@@ -23,7 +25,8 @@ import math
 from dataclasses import dataclass
 from typing import Dict, Optional
 
-from .config import SafetyPolicy
+from adas.config import SafetyPolicy
+from adas.formatting import vn_num
 
 # (tốc độ tối đa của khoảng km/h, khoảng cách tối thiểu m) - mặt đường khô ráo
 LEGAL_GAP_TABLE = [(60, 35.0), (80, 55.0), (100, 70.0), (120, 100.0)]
@@ -52,13 +55,13 @@ ROAD_CONDITIONS: Dict[str, RoadCondition] = {c.key: c for c in [
     RoadCondition("dry", "Đường khô ráo, tầm nhìn tốt", 1.0, 0.70, 4.0, 2.0,
                   "Giữ khoảng cách tối thiểu theo bảng quy định."),
     RoadCondition("wet", "Mặt đường ướt, mưa nhỏ", 1.4, 0.50, 5.0, 2.5,
-                  "Độ bám giảm (μ≈0,5), quãng phanh dài hơn ~1,4 lần."),
+                  "Độ bám giảm (hệ số bám ≈ 0,5), quãng phanh dài hơn khoảng 1,4 lần."),
     RoadCondition("heavy_rain", "Mưa to, mặt đường đọng nước", 2.0, 0.35, 6.0, 3.0,
-                  "Nguy cơ trượt nước (μ≈0,35): giảm tốc độ, giữ khoảng cách gấp đôi."),
+                  "Nguy cơ trượt nước (hệ số bám ≈ 0,35): giảm tốc độ, giữ khoảng cách gấp đôi."),
     RoadCondition("fog", "Sương mù, tầm nhìn hạn chế", 1.5, 0.60, 5.5, 3.0,
                   "Bật đèn sương mù/đèn cốt, giảm tốc để dừng kịp trong phạm vi nhìn thấy."),
     RoadCondition("slippery", "Mặt đường trơn trượt (dầu, bùn, sỏi)", 2.5, 0.25, 6.0, 3.0,
-                  "Độ bám rất thấp (μ≈0,25): giảm tốc rõ rệt, tránh phanh gấp."),
+                  "Độ bám rất thấp (hệ số bám ≈ 0,25): giảm tốc rõ rệt, tránh phanh gấp."),
 ]}
 
 # Hệ số cộng thêm (nhân dồn) cho các yếu tố không phụ thuộc mặt đường
@@ -84,7 +87,8 @@ def condition_policy(condition_key: str, modifiers=(), visibility_m: float = 0.0
         ttc_w, ttc_d = ttc_w + 0.5, ttc_d + 0.25
     b = base or SafetyPolicy()
     return SafetyPolicy(
-        time_gap_s=DEFAULT_TIME_GAP_S,
+        time_gap_s=b.time_gap_s,              # Ngưỡng theo dải tốc độ do người dùng đặt, giữ nguyên
+        band_gaps_m=list(b.band_gaps_m),
         weather_factor=round(min(factor, MAX_FACTOR), 2),
         danger_ratio=b.danger_ratio,
         min_distance_m=b.min_distance_m,
@@ -104,6 +108,7 @@ class Thresholds:
     danger_m: float               # Dưới ngưỡng này -> NGUY HIỂM
     gap_m: float                  # Thành phần theo quy tắc thời gian (time-gap)
     legal_m: Optional[float]      # Khoảng cách tối thiểu theo quy định (None nếu < 60 km/h)
+    band_m: Optional[float]       # Ngưỡng người dùng đặt cho dải tốc độ này, đường khô (>= legal_m)
     over_speed_limit: bool        # Vượt 120 km/h
     recommended_speed_kmh: Optional[float]  # Tốc độ tối đa khuyến nghị theo tầm nhìn
 
@@ -120,6 +125,25 @@ def legal_min_gap(speed_kmh: float) -> Optional[float]:
         if speed_kmh <= vmax:
             return gap
     return LEGAL_GAP_TABLE[-1][1] * speed_kmh / LEGAL_MAX_SPEED
+
+
+def band_gap_m(speed_kmh: float, policy: SafetyPolicy) -> Optional[float]:
+    """
+    Ngưỡng cảnh báo (đường khô) người dùng đặt cho dải tốc độ chứa V, không bao giờ thấp hơn
+    mức tối thiểu theo quy định. None khi V < 60 km/h. Trên 120 km/h ngoại suy như legal_min_gap.
+    """
+    legal = legal_min_gap(speed_kmh)
+    if legal is None:
+        return None
+    i = next((i for i, (vmax, _) in enumerate(LEGAL_GAP_TABLE) if speed_kmh <= vmax),
+             len(LEGAL_GAP_TABLE) - 1)
+    try:
+        user = float(policy.band_gaps_m[i])
+    except (IndexError, TypeError, ValueError):
+        return legal
+    if speed_kmh > LEGAL_MAX_SPEED:
+        user *= speed_kmh / LEGAL_MAX_SPEED
+    return max(user, legal)
 
 
 def stopping_distance_m(speed_kmh: float, mu: float, reaction_s: float = 1.5) -> float:
@@ -139,15 +163,33 @@ def compute_thresholds(speed_kmh: float, policy: SafetyPolicy) -> Thresholds:
     speed_kmh = max(speed_kmh, 0.0)
     gap = speed_kmh / 3.6 * policy.time_gap_s
     legal = legal_min_gap(speed_kmh) if policy.use_legal_table else None
-    # Khô ráo: >= 60 km/h theo bảng quy định; < 60 km/h theo quy tắc thời gian
-    base = max(legal if legal is not None else gap, policy.min_distance_m)
+    band = band_gap_m(speed_kmh, policy) if legal is not None else None
+    # Khô ráo: >= 60 km/h theo ngưỡng của dải (>= bảng quy định); < 60 km/h theo quy tắc thời gian
+    base = max(band if band is not None else gap, policy.min_distance_m)
     safe = base * policy.weather_factor
     danger = max(policy.min_distance_m, safe * policy.danger_ratio)
     rec = (recommended_speed_kmh(policy.visibility_m, policy.road_mu)
            if policy.visibility_m and policy.visibility_m > 0 else None)
     return Thresholds(speed_kmh=speed_kmh, safe_m=safe, danger_m=danger, gap_m=gap,
-                      legal_m=legal, over_speed_limit=speed_kmh > LEGAL_MAX_SPEED,
+                      legal_m=legal, band_m=band, over_speed_limit=speed_kmh > LEGAL_MAX_SPEED,
                       recommended_speed_kmh=rec)
+
+
+def _m(v: float) -> int:
+    return int(v + 0.5)                 # làm tròn như Dart .round() (Python round() là kiểu ngân hàng)
+
+
+def threshold_basis(thr: Thresholds, policy: SafetyPolicy) -> str:
+    """Câu giải thích ngưỡng đang áp dụng; giống hệt thresholdBasis() của app mobile."""
+    if thr.legal_m is not None and thr.band_m is not None and thr.band_m > thr.legal_m:
+        s = f"Bạn đặt {_m(thr.band_m)} m (luật ≥ {_m(thr.legal_m)} m)"
+    elif thr.legal_m is not None:
+        s = f"Theo luật (đường khô): {_m(thr.legal_m)} m"
+    else:
+        s = f"Quy tắc {vn_num(policy.time_gap_s)} giây: {_m(thr.gap_m)} m"
+    if policy.weather_factor > 1.0:
+        s += f"\n× {vn_num(policy.weather_factor)} do điều kiện đường"
+    return s
 
 
 def classify_risk(distance_m: float, ttc_s: Optional[float],

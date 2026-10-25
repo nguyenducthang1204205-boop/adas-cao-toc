@@ -11,8 +11,7 @@ from dataclasses import dataclass, field, asdict, fields, is_dataclass
 from pathlib import Path
 from typing import List
 
-APP_DIR = Path(__file__).resolve().parent.parent
-CONFIG_PATH = APP_DIR / "config" / "settings.json"
+from adas.paths import APP_DIR, CONFIG_PATH
 
 # Tên hiển thị tiếng Việt cho các lớp phương tiện
 CLASS_LABELS_VI = {
@@ -50,6 +49,9 @@ class ModelConfig:
     iou: float = 0.45
     imgsz: int = 640
     device: str = "auto"                      # auto | cpu | 0
+    # Nhận diện thưa, bám vết dày (detection/tracking.py): YOLO mỗi N khung, các khung giữa bám vết bằng so khớp mẫu.
+    # 0 = tự động (YOLO chiếm không quá nửa thời gian một khung); 1 = YOLO mọi khung.
+    detect_every: int = 0
     enabled_classes: List[str] = field(
         default_factory=lambda: ["car", "truck", "bus", "Jeepney"]
     )
@@ -80,14 +82,18 @@ class CalibrationConfig:
 @dataclass
 class SafetyPolicy:
     """
-    Chính sách ngưỡng an toàn - được Trợ lý AI điều chỉnh (xem adas/safety.py).
+    Chính sách ngưỡng an toàn - được Trợ lý AI điều chỉnh (xem adas/alert/thresholds.py).
 
-    base   = bảng quy định (V >= 60 km/h) hoặc v * time_gap_s (V < 60 km/h), tối thiểu min_distance_m
+    base   = ngưỡng của dải tốc độ (V >= 60 km/h, không thấp hơn bảng quy định)
+             hoặc v * time_gap_s (V < 60 km/h), tối thiểu min_distance_m
     safe   = base * weather_factor          (hệ số điều kiện đường, khô ráo = 1.0)
     danger = max(min_distance_m, safe * danger_ratio)
     Ngoài ra dùng TTC (time-to-collision) để nâng mức cảnh báo.
     """
     time_gap_s: float = 2.0                   # Quy tắc 2 giây, chỉ dùng khi V < 60 km/h
+    # Ngưỡng cảnh báo khi đường khô cho từng dải (60, 60-80, 80-100, 100-120 km/h), người dùng
+    # tự đặt; thresholds.py luôn nâng lên ít nhất bằng LEGAL_GAP_TABLE. Mặc định = mức luật.
+    band_gaps_m: List[float] = field(default_factory=lambda: [35.0, 55.0, 70.0, 100.0])
     weather_factor: float = 1.0
     danger_ratio: float = 0.5
     min_distance_m: float = 5.0
@@ -103,8 +109,8 @@ class SafetyPolicy:
 class AlertConfig:
     sound_enabled: bool = True
     only_ego_lane: bool = True                # Chỉ cảnh báo xe cùng làn phía trước
-    auto_lane: bool = True                    # Tự nhận diện làn đang đi theo vạch kẻ (lane.py)
-    escalate_frames: int = 3                  # Số khung liên tiếp để nâng mức (chống nhiễu)
+    auto_lane: bool = True                    # Tự nhận diện làn đang đi theo vạch kẻ (distance/lane.py)
+    escalate_seconds: float = 0.1             # Mức mới phải kéo dài ngần này giây (>= 2 khung) mới nâng
     hold_seconds: float = 0.8                 # Giữ mức cảnh báo tối thiểu trước khi hạ
 
 
@@ -131,7 +137,8 @@ class AppConfig:
     policy: SafetyPolicy = field(default_factory=SafetyPolicy)
     alert: AlertConfig = field(default_factory=AlertConfig)
     assistant: AssistantConfig = field(default_factory=AssistantConfig)
-    speed_kmh: float = 80.0
+    speed_kmh: float = 80.0                   # Tốc độ nhập tay (dùng khi tắt tự đo hoặc chưa đo được)
+    auto_speed: bool = True                   # Tự đo tốc độ từ chuyển động vạch kẻ đứt (distance/ego_speed.py)
     realtime_playback: bool = True            # Bỏ khung để bám thời gian thực khi đọc file
     output_dir: str = "outputs"
 
@@ -143,7 +150,7 @@ class AppConfig:
         Đọc cấu hình từ CSDL. Lần đầu (CSDL trống): nhập từ config/settings.json nếu có,
         ngược lại dùng mặc định - rồi ghi vào CSDL.
         """
-        from .database import Database
+        from adas.storage.database import Database
         db = db or Database()
         data = db.load_config()
         if data is not None:
@@ -173,7 +180,7 @@ class AppConfig:
         return cfg
 
     def save(self, reason: str = "", db=None) -> None:
-        from .database import Database
+        from adas.storage.database import Database
         (db or Database()).save_config(asdict(self), reason)
 
     def resolve_path(self, p: str) -> Path:

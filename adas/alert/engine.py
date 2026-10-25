@@ -1,8 +1,9 @@
 """
 Quản lý cảnh báo: chống nhiễu (hysteresis) + phát âm thanh.
 
-- Nâng mức cảnh báo chỉ khi mức mới xuất hiện liên tiếp `escalate_frames` khung
-  -> tránh báo động giả do một khung phát hiện sai.
+- Nâng mức cảnh báo chỉ khi mức mới kéo dài liên tục `escalate_seconds` giây (và ít nhất 2 khung)
+  -> tránh báo động giả do một khung phát hiện sai. Tính theo thời gian chứ không theo số khung, để
+  máy xử lý 10 hay 30 khung/giây (app mobile tự hạ nhịp trên máy yếu) thì cảnh báo vẫn kịp như nhau.
 - Hạ mức chỉ sau khi mức thấp hơn kéo dài `hold_seconds`
   -> tránh nhấp nháy bật/tắt liên tục.
 - Âm thanh: NGUY HIỂM = bíp cao, dồn dập; CẢNH BÁO = bíp trầm, thưa.
@@ -13,8 +14,8 @@ from typing import Optional
 
 import numpy as np
 
-from .config import AlertConfig
-from .safety import RISK_ORDER
+from adas.alert.thresholds import RISK_ORDER
+from adas.config import AlertConfig
 
 try:
     import pygame
@@ -41,6 +42,7 @@ class AlertManager:
         self.level = "safe"
         self._candidate = "safe"
         self._candidate_count = 0
+        self._candidate_since = 0.0
         self._last_raise_time = 0.0
         self._last_beep = 0.0
         self._sounds = {}
@@ -78,11 +80,11 @@ class AlertManager:
         if raw_level == self._candidate:
             self._candidate_count += 1
         else:
-            self._candidate, self._candidate_count = raw_level, 1
+            self._candidate, self._candidate_count, self._candidate_since = raw_level, 1, now
 
         raw_rank, cur_rank = RISK_ORDER[raw_level], RISK_ORDER[self.level]
         if raw_rank > cur_rank:
-            if self._candidate_count >= self.cfg.escalate_frames:
+            if self._confirmed(now):
                 self.level = raw_level
                 self._last_raise_time = now
         elif raw_rank < cur_rank:
@@ -93,6 +95,12 @@ class AlertManager:
 
         self._play(now)
         return self.level
+
+    def _confirmed(self, now: float) -> bool:
+        """Mức ứng viên đã kéo dài đủ lâu để nâng (0 giây = nâng ngay từ khung đầu)."""
+        if self.cfg.escalate_seconds <= 0:
+            return True
+        return self._candidate_count >= 2 and now - self._candidate_since >= self.cfg.escalate_seconds - 1e-9
 
     def _play(self, now: float) -> None:
         if not (self._audio_ok and self.cfg.sound_enabled):

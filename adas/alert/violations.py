@@ -12,11 +12,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from .database import APP_DIR, Database, now_str
-from .pipeline import FrameResult
-from .safety import RISK_ORDER
+from adas.alert.thresholds import RISK_ORDER
+from adas.paths import APP_DIR, SNAPSHOT_DIR
+from adas.pipeline import FrameResult
+from adas.storage.database import Database, now_str
 
-SNAPSHOT_DIR = APP_DIR / "data" / "snapshots"
 
 
 @dataclass
@@ -105,7 +105,8 @@ class ViolationRecorder:
         snap_rel = None
         path = self.snap_dir / f"violation_{vid}.jpg"
         if save_snapshot(path):
-            snap_rel = path.relative_to(APP_DIR).as_posix()
+            # tương đối theo thư mục ứng dụng; thư mục ảnh đặt ở nơi khác (vd: khi kiểm thử) thì giữ đường dẫn tuyệt đối
+            snap_rel = path.relative_to(APP_DIR).as_posix() if path.is_relative_to(APP_DIR) else path.as_posix()
             self.db.update_violation(vid, {"snapshot_path": snap_rel})
         self.ep = _Episode(id=vid, track_id=lead.det.track_id, level=result.level, start_t=t,
                            min_distance=lead.distance_m, min_ttc=lead.ttc_s, snapshot_rel=snap_rel)
