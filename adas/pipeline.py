@@ -24,6 +24,7 @@ from adas.distance.ego_speed import EgoSpeedEstimator
 from adas.distance.estimator import DistanceEstimator, VehicleState
 from adas.distance.ipm import GroundPlaneMapper
 from adas.distance.lane import EgoLaneDetector, LaneEstimate
+from adas.distance.online_calib import CalibStatus, OnlineCalibrator
 
 STAGES = ("stream", "detection", "ipm", "alert", "gui")
 STAGE_LABELS = {"stream": "Video Stream", "detection": "YOLOv11", "ipm": "IPM",
@@ -38,6 +39,7 @@ class FrameResult:
     thresholds: Optional[Thresholds] = None
     speed_kmh: float = 0.0                    # tốc độ xe chủ dùng để tính ngưỡng
     speed_measured: bool = False              # True: đo từ video; False: tốc độ nhập tay
+    calib: Optional[CalibStatus] = None       # tự hoàn thiện / kiểm tra căn chỉnh khi chạy (None: tắt)
     raw_level: str = "safe"
     level: str = "safe"                       # Mức cảnh báo sau chống nhiễu
     detected: bool = True                     # khung này chạy YOLO (False: chỉ bám vết)
@@ -59,6 +61,7 @@ class ADASPipeline:
         self.estimator = DistanceEstimator(self.mapper, cfg.calibration)
         self.lane_detector = EgoLaneDetector(self.mapper)
         self.speed_estimator = EgoSpeedEstimator(self.mapper)
+        self.online_calib = OnlineCalibrator(frame_size)
         self.alert = AlertManager(cfg.alert)
         self.tracker = TemplateTracker()
         self._tracker_ready = False             # tracker đã được YOLO neo (False: khung đầu, vừa đổi từ N=1)
@@ -74,6 +77,7 @@ class ADASPipeline:
         self.estimator = DistanceEstimator(self.mapper, self.cfg.calibration)
         self.lane_detector = EgoLaneDetector(self.mapper)
         self.speed_estimator = EgoSpeedEstimator(self.mapper)
+        self.online_calib.calibration_changed(self.cfg.calibration)
 
     def stride(self) -> int:
         """YOLO mỗi N khung: cấu hình cố định, hoặc tự động để YOLO chiếm ≤ nửa thời gian một khung."""
@@ -127,6 +131,9 @@ class ADASPipeline:
         else:
             self.speed_estimator.reset()
         speed = measured if measured is not None else cfg.speed_kmh
+        calib = None
+        if cfg.auto_calib and track and (cfg.alert.auto_lane or cfg.auto_speed):
+            calib = self.online_calib.update(lane_seen, self.mapper, cfg.calibration, t, measured)
         vehicles = self.estimator.estimate(detections, t, lane)
         t2 = time.perf_counter()
         timings["ipm"] = (t2 - t1) * 1000
@@ -149,6 +156,6 @@ class ADASPipeline:
         timings["alert"] = (time.perf_counter() - t2) * 1000
 
         return FrameResult(vehicles=vehicles, lead=lead, lane=lane, thresholds=thr,
-                           speed_kmh=speed, speed_measured=measured is not None,
+                           speed_kmh=speed, speed_measured=measured is not None, calib=calib,
                            raw_level=raw_level, level=level, timings_ms=timings,
                            detected=detected, stride=stride, yolo_ms=self._yolo_ms)

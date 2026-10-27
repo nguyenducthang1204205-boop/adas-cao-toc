@@ -58,6 +58,27 @@ class ModelConfig:
 
 
 @dataclass
+class CameraPose:
+    """
+    Căn chỉnh theo tư thế camera (adas/distance/camera_model.py): người dùng nhập chiều cao camera và khoảng cách
+    tới đầu xe, điểm tụ (hướng xe chạy trên ảnh) lấy tự động rồi được tinh chỉnh khi chạy (distance/online_calib.py).
+    Khi active, 4 điểm image_points của CalibrationConfig được sinh từ tư thế này nên IPM không đổi cách tính.
+    """
+    active: bool = False
+    vehicle: str = "car"                      # khóa trong camera_model.VEHICLE_PRESETS
+    height_m: float = 1.25                    # camera cao hơn mặt đường
+    height_measured: bool = False             # True: đo bằng thước -> giữ nguyên; False: tự chỉnh theo làn 3,75 m
+    bumper_m: float = 2.0                     # camera nằm sau đầu xe bao nhiêu mét
+    focal_w: float = 0.0                      # tiêu cự / chiều rộng khung (0 = theo camera_vfov_deg)
+    focal_source: str = "fov"                 # camera (thông số ống kính) | speed (theo tốc độ thật) | fov (giả định)
+    vp_x: float = 0.5                         # điểm tụ của mặt đường phía trước, tỷ lệ 0..1 theo W, H
+    vp_y: float = 0.5
+    roll_deg: float = 0.0                     # nghiêng ngang (> 0: chân trời dốc xuống bên phải)
+    ref_speed_kmh: float = 0.0                # tốc độ thật lúc quay video (0 = không biết)
+    refined: bool = False                     # đã tự hoàn thiện khi chạy
+
+
+@dataclass
 class CalibrationConfig:
     """
     Hiệu chỉnh IPM bằng một hình chữ nhật trên mặt đường có kích thước biết trước.
@@ -77,6 +98,7 @@ class CalibrationConfig:
     lane_half_width_m: float = 1.9            # Nửa bề rộng hành lang làn xe chủ
     max_range_m: float = 150.0                # Giới hạn tầm đo tin cậy
     camera_vfov_deg: float = 55.0             # Góc nhìn dọc (cho phương pháp Pinhole)
+    pose: CameraPose = field(default_factory=CameraPose)
 
 
 @dataclass
@@ -139,6 +161,7 @@ class AppConfig:
     assistant: AssistantConfig = field(default_factory=AssistantConfig)
     speed_kmh: float = 80.0                   # Tốc độ nhập tay (dùng khi tắt tự đo hoặc chưa đo được)
     auto_speed: bool = True                   # Tự đo tốc độ từ chuyển động vạch kẻ đứt (distance/ego_speed.py)
+    auto_calib: bool = True                   # Tự hoàn thiện căn chỉnh khi chạy + báo camera xê dịch (distance/online_calib.py)
     realtime_playback: bool = True            # Bỏ khung để bám thời gian thực khi đọc file
     output_dir: str = "outputs"
 

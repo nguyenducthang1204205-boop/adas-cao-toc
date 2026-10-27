@@ -25,7 +25,7 @@ from typing import Dict, Iterable, List, Optional
 from adas.stream.sources import normalize_source
 
 from adas.paths import DB_PATH
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -46,7 +46,9 @@ CREATE TABLE IF NOT EXISTS camera_calibrations (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
     source_id          INTEGER REFERENCES video_sources(id) ON DELETE CASCADE,
     created_at         TEXT NOT NULL,
-    method             TEXT NOT NULL CHECK (method IN ('manual', 'auto', 'imported')),
+    -- manual: chấm 4 điểm · auto: quét video · imported: CSDL cũ · pose: chiều cao + chân trời ·
+    -- online: tự hoàn thiện khi chạy
+    method             TEXT NOT NULL CHECK (method IN ('manual', 'auto', 'imported', 'pose', 'online')),
     frame_width        INTEGER NOT NULL,
     frame_height       INTEGER NOT NULL,
     intrinsic_matrix   TEXT,                -- K 3x3 (JSON): [[f,0,cx],[0,f,cy],[0,0,1]]
@@ -212,6 +214,17 @@ class Database:
                                              tuple(size) if size else _probe_size(r["uri"]),
                                              "imported", "Chuyển từ CSDL phiên bản 2")
                 con.execute("ALTER TABLE video_sources DROP COLUMN calibration_json")
+            # Nâng cấp CSDL phiên bản 3: thêm cách hiệu chỉnh 'pose' / 'online' vào ràng buộc CHECK
+            # (SQLite không sửa được CHECK -> dựng lại bảng, giữ nguyên id và dữ liệu)
+            sql = con.execute("SELECT sql FROM sqlite_master WHERE name = 'camera_calibrations'").fetchone()[0]
+            if "'online'" not in sql:
+                con.execute("ALTER TABLE camera_calibrations RENAME TO camera_calibrations_v3")
+                con.executescript(SCHEMA)
+            if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'camera_calibrations_v3'").fetchone():
+                con.execute("INSERT OR IGNORE INTO camera_calibrations SELECT * FROM camera_calibrations_v3")
+                con.execute("DROP TABLE camera_calibrations_v3")    # xóa kèm chỉ mục cũ -> tạo lại
+                con.execute("CREATE INDEX IF NOT EXISTS idx_calibrations_source "
+                            "ON camera_calibrations(source_id, id)")
             con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             con.commit()
 

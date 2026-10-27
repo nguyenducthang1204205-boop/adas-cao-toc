@@ -22,7 +22,8 @@ from gui.widgets import LEVEL_COLOR, LEVEL_TEXT_VI, ImageView, fit_to_screen
 
 SOURCE_TYPE_VI = {"video": "Video", "camera": "Camera", "stream": "Luồng IP", "image": "Ảnh"}
 ALL_SESSIONS = -1   # khóa của dòng "Tất cả phiên"
-METHOD_VI = {"manual": "Thủ công", "auto": "Tự động", "imported": "Chuyển đổi"}
+METHOD_VI = {"manual": "Thủ công", "auto": "Tự động", "imported": "Chuyển đổi",
+             "pose": "Chiều cao + chân trời", "online": "Tự hoàn thiện"}
 
 
 def _fmt(v, fmt="{:.1f}", suffix=""):

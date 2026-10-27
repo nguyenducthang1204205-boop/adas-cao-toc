@@ -201,8 +201,51 @@ SELECT * FROM v_session_summary ORDER BY id DESC;
 Cấu hình mặc định chỉ là ước lượng; nếu chưa hiệu chỉnh, đường chân trời sai sẽ làm khoảng cách
 sai lệch lớn (xe xa có thể hiện số nhỏ hơn xe gần).
 
-### Tự động (khuyến nghị) - `adas/distance/autocalib.py`
-Mở video → **📐 Căn chỉnh camera → 🤖 Tự động căn chỉnh** → nhập tốc độ trung bình của xe trong video
+### 3 bước (mặc định) - `adas/distance/camera_model.py`, `online_calib.py`
+Cách làm của camera hành trình / openpilot / Tesla: người dùng chỉ nhập số đo, góc camera do phần mềm tự đo.
+**📐 Căn chỉnh camera** mở trình 3 bước:
+
+1. **Xe và số đo** - chọn loại xe (điền sẵn chiều cao camera, khoảng cách tới đầu xe) hoặc nhập số đo bằng thước.
+2. **Đường chân trời** - phần mềm tự tìm điểm tụ của vạch kẻ đường (desktop) / theo cảm biến trọng lực (Android,
+   tiêu cự đọc từ thông số ống kính Camera2) và vẽ chân trời + tâm ngắm; lệch thì kéo trên ảnh.
+   Không phải nhập tốc độ ở đây (video không bị dừng).
+3. **Hoàn tất** - khi chạy, thanh *"Đang tự hoàn thiện căn chỉnh 0-100 %"* đo điểm tụ từ 2 vạch làn (~5 s
+   thấy rõ vạch), chỉnh chiều cao theo làn 3,75 m nếu chưa đo, rồi báo kết quả (*"Làn đo được 3,72 m - đạt"*)
+   và lưu thành một bản căn chỉnh mới (`method = 'online'`, bản cũ vẫn trong lịch sử). Sau đó tự phát hiện
+   camera bị xê dịch và căn chỉnh lại. Căn chỉnh chấm 4 điểm chỉ được kiểm tra, không bị sửa.
+
+Trên `videoplayback.mp4`, làm như người dùng chưa từng căn chỉnh video này (chọn *Xe con*, không đo chiều cao),
+so với tốc độ GPS in trên video:
+
+| Cách căn chỉnh | Thao tác | Tốc độ đo lệch (trung vị / MAE) | Làn đo được |
+|---|---|---|---|
+| 3 bước + gõ tốc độ trên hình khi video chạy (giây 2, 75 km/h) | 1 số, không dừng video | −0,5 / 1,3 km/h | 3,74 m |
+| 3 bước + gõ tốc độ khi video chạy (giây 10 / 35) | 1 số, không dừng video | −1,9 / +4,0 km/h | 3,74 m |
+| 3 bước, không biết tốc độ (góc nhìn mặc định) | 0 số | −10 … −14 km/h | 3,75 m |
+| Điện thoại: 3 bước + tự chỉnh theo GPS (mô phỏng) | 0 số | +0,2 / 1,2 km/h | 3,74 m |
+| Tự động cũ (nhập 74 km/h) | 1 số | −4,6 / 4,8 km/h | 3,77 m |
+| Chấm 4 điểm (#18, căn tay nhiều lần) | 4 điểm + 3 số | −1,0 / 1,2 km/h | 3,87 m |
+
+Không biết tốc độ thì chỉ vạch làn không đo được tiêu cự (bề rộng làn theo pixel không phụ thuộc tiêu cự), nên
+thang khoảng cách theo góc nhìn giả định; trên điện thoại tiêu cự lấy từ Camera2 rồi tự chỉnh theo GPS.
+Giả lập camera bị xê dịch 12 px giữa video: phát hiện sau 2,6 s, căn chỉnh lại xong sau 5 s.
+Mỗi lần bấm Bắt đầu, app đo lại; nếu kết quả trùng bản đã tự hoàn thiện (lệch < 0,25°, chiều cao < 2 %) thì chỉ báo
+*"Kiểm tra căn chỉnh: làn đo được … - đạt"*, không lưu thêm bản trùng.
+
+**Trên điện thoại không phải nhập gì:** sau khoảng nửa phút chạy đều, app so tốc độ đo từ vạch kẻ đứt với GPS
+(chỉ lấy lúc tốc độ GPS gần như không đổi, nên GPS trễ 1-2 s không ảnh hưởng) và tự chỉnh thang khoảng cách
+(tiêu cự). Mô phỏng trên video demo, dùng số in trên hình làm GPS (1 lần/giây, làm tròn, trễ 1 hoặc 2 s), bắt
+đầu từ góc nhìn mặc định (tốc độ lệch −10 km/h): tự chỉnh ở giây 24, sau đó lệch **+0,2 km/h** (MAE 1,2), ngang
+bản chấm tay #18.
+
+Video trên desktop không có GPS: **không phải dừng video để nhập**. Khi video chạy, thanh căn chỉnh phía trên
+video có ô *"Tốc độ trên video: [..] km/h"* - gõ số đang in trên hình (vd 74KM/H) rồi Enter. App lấy thời điểm
+bắt đầu gõ (lúc đọc số), so với tốc độ đo từ vạch kẻ ±2 s quanh lúc đó, rồi tự chỉnh thang khoảng cách; phần còn
+lại tự động. Trên video demo, bắt đầu từ góc nhìn mặc định: gõ ở giây 2 → tốc độ lệch −0,5 km/h (MAE 1,3), giây
+10 → −1,9, giây 35 → +4,0 (đoạn này tốc độ đo từ vạch kẻ vốn thấp ~4 %): nên gõ lúc xe chạy đều.
+
+### Tự động từ cả video (nâng cao) - `adas/distance/autocalib.py`
+**📐 Căn chỉnh camera → Căn chỉnh nâng cao → 🤖 Tự động căn chỉnh** → nhập tốc độ trung bình của xe trong video
 (số km/h in trên video camera hành trình). Mô hình mặt đường phẳng `Y(v) = K/(v − v₀)`:
 
 1. **Điểm tụ (u₀, v₀)** - giao điểm các vạch kẻ đường (Hough + RANSAC) → hàng chân trời.
@@ -216,9 +259,9 @@ Ví dụ với video thử (camera VIETMAP S720, 640×360, ~75 km/h, chạy mấ
 chiều cao ảnh, camera cao 1,18 m, tiêu cự ≈ 399 px ±5% (góc nhìn ngang ≈ 77°); kiểm tra chéo: vạch đứt
 dài 2,9 m, chu kỳ 8,4 m. Trên cả 1800 khung, không có cặp xe nào bị đảo thứ tự khoảng cách.
 
-### Thủ công
+### Chấm 4 điểm (nâng cao)
 1. Mở một video/ảnh quay từ camera của bạn trên đoạn đường thẳng, bằng phẳng.
-2. Nhấn **📐 Căn chỉnh camera**, nhấp 4 điểm lên 2 mép vạch làn xe chủ (gần → xa).
+2. Nhấn **📐 Căn chỉnh camera → Căn chỉnh nâng cao**, nhấp 4 điểm lên 2 mép vạch làn xe chủ (gần → xa).
 3. Nhập bề rộng làn (cao tốc VN: 3,75 m), chiều dài đoạn đã chọn và khoảng cách từ đầu xe tới cạnh dưới.
 4. Ảnh Bird's-Eye View xem trước phải cho các vạch làn **song song, thẳng đứng**.
 
