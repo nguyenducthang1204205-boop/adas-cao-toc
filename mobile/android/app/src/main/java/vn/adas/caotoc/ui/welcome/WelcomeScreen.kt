@@ -127,7 +127,7 @@ private fun Steps(onStart: () -> Unit) {
         Text("TRƯỚC KHI LÊN ĐƯỜNG", style = AppText.overline)
         Spacer(Modifier.height(Space.md))
         Step(1, Icons.Outlined.Smartphone, "Gắn chắc điện thoại", "Màn hình nằm ngang, camera nhìn thẳng ra đường.")
-        Step(2, Icons.Outlined.Straighten, "Căn chỉnh camera", "Kéo 4 điểm vào vạch kẻ làn đang đi.")
+        Step(2, Icons.Outlined.Straighten, "Căn chỉnh camera", "Chọn loại xe, kiểm tra đường chân trời.")
         Step(3, Icons.Outlined.NotificationsActive, "Lái xe, app lo phần cảnh báo", "Màu, âm thanh, giọng nói khi đi quá gần.")
         Spacer(Modifier.height(Space.lg))
         Button(onStart, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {

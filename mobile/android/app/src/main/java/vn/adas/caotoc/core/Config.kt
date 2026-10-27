@@ -21,6 +21,45 @@ val REAL_HEIGHTS_M = mapOf("car" to 1.50, "truck" to 3.00, "bus" to 3.20, "Jeepn
 val REAL_WIDTHS_M = mapOf("car" to 1.80, "truck" to 2.50, "bus" to 2.50, "Jeepney" to 2.00, "motorcycle" to 0.80)
 
 /**
+ * Căn chỉnh theo tư thế camera (CameraModel.kt, giống CameraPose của adas/config.py): chiều cao camera, khoảng cách
+ * tới đầu xe, điểm tụ (hướng xe chạy trên ảnh). [active]: 4 điểm của [CalibrationConfig] được sinh từ tư thế này.
+ */
+data class CameraPose(
+    val active: Boolean = false,
+    val vehicle: String = "car",
+    val heightM: Double = 1.25,
+    /** Đo bằng thước: giữ nguyên; không: tự chỉnh theo làn 3,75 m khi chạy. */
+    val heightMeasured: Boolean = false,
+    val bumperM: Double = 2.0,
+    /** Tiêu cự / chiều rộng khung; 0 = theo [CalibrationConfig.cameraVfovDeg]. */
+    val focalW: Double = 0.0,
+    /** camera (thông số ống kính Camera2) | speed | fov (giả định). */
+    val focalSource: String = "fov",
+    val vpX: Double = 0.5,
+    val vpY: Double = 0.5,
+    val rollDeg: Double = 0.0,
+    val refSpeedKmh: Double = 0.0,
+    val refined: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("active", active).put("vehicle", vehicle).put("height_m", heightM).put("height_measured", heightMeasured)
+        .put("bumper_m", bumperM).put("focal_w", focalW).put("focal_source", focalSource)
+        .put("vp_x", vpX).put("vp_y", vpY).put("roll_deg", rollDeg).put("ref_speed_kmh", refSpeedKmh)
+        .put("refined", refined)
+
+    companion object {
+        fun fromJson(j: JSONObject): CameraPose = CameraPose(
+            active = j.optBoolean("active", false), vehicle = j.optString("vehicle", "car"),
+            heightM = j.optDouble("height_m", 1.25), heightMeasured = j.optBoolean("height_measured", false),
+            bumperM = j.optDouble("bumper_m", 2.0), focalW = j.optDouble("focal_w", 0.0),
+            focalSource = j.optString("focal_source", "fov"), vpX = j.optDouble("vp_x", 0.5),
+            vpY = j.optDouble("vp_y", 0.5), rollDeg = j.optDouble("roll_deg", 0.0),
+            refSpeedKmh = j.optDouble("ref_speed_kmh", 0.0), refined = j.optBoolean("refined", false),
+        )
+    }
+}
+
+/**
  * Hiệu chỉnh IPM bằng hình chữ nhật trên mặt đường có kích thước biết trước.
  * [imagePoints]: 4 góc trên ảnh (tỉ lệ 0..1), thứ tự dưới-trái, dưới-phải, trên-phải, trên-trái.
  */
@@ -32,6 +71,7 @@ data class CalibrationConfig(
     val laneHalfWidthM: Double = 1.9,
     val maxRangeM: Double = 150.0,
     val cameraVfovDeg: Double = 55.0,
+    val pose: CameraPose = CameraPose(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("image_points", JSONArray(imagePoints.map { JSONArray(listOf(it.x, it.y)) }))
@@ -41,6 +81,7 @@ data class CalibrationConfig(
         .put("lane_half_width_m", laneHalfWidthM)
         .put("max_range_m", maxRangeM)
         .put("camera_vfov_deg", cameraVfovDeg)
+        .put("pose", pose.toJson())
 
     companion object {
         val DEFAULT_POINTS = listOf(Vec2(0.33, 0.90), Vec2(0.67, 0.90), Vec2(0.535, 0.62), Vec2(0.465, 0.62))
@@ -57,6 +98,7 @@ data class CalibrationConfig(
                 laneHalfWidthM = j.optDouble("lane_half_width_m", 1.9),
                 maxRangeM = j.optDouble("max_range_m", 150.0),
                 cameraVfovDeg = j.optDouble("camera_vfov_deg", 55.0),
+                pose = j.optJSONObject("pose")?.let(CameraPose::fromJson) ?: CameraPose(),
             )
         }
     }

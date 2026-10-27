@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.NoPhotography
 import androidx.compose.material.icons.outlined.SmartToy
@@ -50,6 +51,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -83,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.StateFlow
+import vn.adas.caotoc.core.CalibStatus
 import vn.adas.caotoc.core.FrameResult
 import vn.adas.caotoc.core.GroundPlaneMapper
 import vn.adas.caotoc.core.MODIFIERS
@@ -137,6 +140,8 @@ data class HudState(
     val error: String? = null,
     /** Số đợt vi phạm của phiên giám sát này. */
     val violations: Int = 0,
+    /** Tự hoàn thiện căn chỉnh khi chạy (null: ẩn). */
+    val calib: CalibStatus? = null,
 ) {
     val thresholds: Thresholds get() = result?.thresholds ?: computeThresholds(speedKmh, policy)
     val level: Risk get() = result?.level ?: Risk.SAFE
@@ -196,6 +201,7 @@ fun DriveHud(s: HudState, actions: HudActions, live: StateFlow<FrameResult?>?, c
         ) {
             AlertBanner(level, s.result?.vehicles?.size, s.result != null)
             s.perfNotice?.let { PerfNoticeView(it) }
+            s.calib?.let { CalibStatusView(it, actions.onCalibrate) }
             s.techText?.let { TechReadout(it) }
         }
         if (!s.calibrated) {
@@ -491,6 +497,38 @@ private fun CalibrateNotice(onCalibrate: () -> Unit, modifier: Modifier) {
                 Spacer(Modifier.width(Space.xs))
                 TextButton(onClick = onCalibrate) { Text("Căn chỉnh", color = AppColors.accent) }
             }
+        }
+    }
+}
+
+/** Tự hoàn thiện căn chỉnh: tiến độ 0-100 %, kết quả tự kiểm tra ("làn đo được 3,72 m - đạt"), camera xê dịch. */
+@Composable
+private fun CalibStatusView(st: CalibStatus, onCalibrate: () -> Unit) {
+    val attention = st.state == "drift" || st.ok == false
+    val (icon, tint) = when {
+        st.state == "collecting" -> Icons.Outlined.Straighten to AppColors.accent
+        attention -> Icons.Outlined.WarningAmber to AppColors.warning
+        else -> Icons.Outlined.CheckCircle to AppColors.safe
+    }
+    GlassPanel(
+        Modifier.widthIn(max = 460.dp).semantics { liveRegion = LiveRegionMode.Polite }, radius = Radii.sm,
+        accent = if (attention) AppColors.warning else null,
+        padding = PaddingValues(start = Space.md, end = if (attention) Space.xs else Space.md, top = Space.sm, bottom = Space.sm),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(Space.sm))
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(st.message, style = AppText.caption.copy(fontSize = 12.sp, color = AppColors.text))
+                if (st.state == "collecting") {
+                    Spacer(Modifier.height(Space.xs))
+                    LinearProgressIndicator(
+                        progress = { st.progress / 100f }, Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                        color = AppColors.accent, trackColor = AppColors.stroke,
+                    )
+                }
+            }
+            if (attention) TextButton(onClick = onCalibrate) { Text("Căn chỉnh", color = AppColors.accent) }
         }
     }
 }

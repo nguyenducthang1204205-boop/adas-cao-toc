@@ -5,11 +5,15 @@ import android.os.SystemClock
 import android.util.Log
 import vn.adas.caotoc.core.AdasPipeline
 import vn.adas.caotoc.core.AlertConfig
+import vn.adas.caotoc.core.CalibStatus
 import vn.adas.caotoc.core.CalibrationConfig
 import vn.adas.caotoc.core.CropRect
+import vn.adas.caotoc.core.EgoSpeed
 import vn.adas.caotoc.core.FrameResult
 import vn.adas.caotoc.core.GrayImage
 import vn.adas.caotoc.core.Governor
+import vn.adas.caotoc.core.LaneLines
+import vn.adas.caotoc.core.OnlineCalibrator
 import vn.adas.caotoc.core.PerfLevel
 import vn.adas.caotoc.core.Risk
 import vn.adas.caotoc.core.Roi
@@ -36,6 +40,8 @@ data class EngineConfig(
     /** null = bộ điều tốc tự chọn mức. */
     val forcedLevel: PerfLevel?,
     val version: Int,
+    /** Tự hoàn thiện căn chỉnh khi chạy + báo camera xê dịch (OnlineCalib.kt). */
+    val autoCalib: Boolean = true,
 )
 
 /** Số đo hiệu năng (trung bình trượt) gửi kèm mỗi kết quả. */
@@ -64,8 +70,12 @@ data class EngineStats(
     val yoloMs: Double get() = prepMs + inferMs
 }
 
-/** [result] null: khung chỉ được nhận (chưa đến nhịp bám vết). */
-class EngineOutput(val result: FrameResult?, val t: Double, val stats: EngineStats)
+/** [result] null: khung chỉ được nhận (chưa đến nhịp bám vết). [calib]: tự hoàn thiện căn chỉnh (null: tắt / chưa đo). */
+/** [videoKmh]: tốc độ đo từ vạch kẻ đường theo hiệu chỉnh đang dùng (chỉ để so với GPS / thông số kỹ thuật). */
+class EngineOutput(
+    val result: FrameResult?, val t: Double, val stats: EngineStats, val calib: CalibStatus? = null,
+    val videoKmh: Double? = null,
+)
 
 /** Một khung vào: ảnh xám và gói YUV chỉ được tạo khi thật sự cần (bám vết / gửi YOLO). */
 interface FrameInput {
@@ -125,6 +135,12 @@ class FrameEngine(private val detector: YoloDetector, config: EngineConfig, init
     private var wide: CropRect? = null
     private var procMs = 0.0
     private var trackHz = 0.0
+    private val laneLines = LaneLines()
+    private var egoSpeed: EgoSpeed? = null
+    private var calibrator: OnlineCalibrator? = null
+    private var lastCalibT = -1e9
+    private var calibStatus: CalibStatus? = null
+    private var videoKmh: Double? = null
 
     val backend: String get() = detector.backend
 
@@ -146,6 +162,13 @@ class FrameEngine(private val detector: YoloDetector, config: EngineConfig, init
         if (cur != null && pipeKey == key) return cur
         val p = runCatching { AdasPipeline(c.calibration, c.alert, w.toDouble(), h.toDouble()) }
             .getOrElse { AdasPipeline(CalibrationConfig(), c.alert, w.toDouble(), h.toDouble()) } // 4 điểm suy biến
+        // căn chỉnh vừa đổi: do bộ tự hoàn thiện đề xuất -> theo dõi tiếp; người dùng căn lại -> đo từ đầu
+        val cal = calibrator
+        if (cal == null || pipeKey?.first != w || pipeKey?.second != h) calibrator = OnlineCalibrator(w.toDouble(), h.toDouble())
+        else cal.calibrationChanged(c.calibration)
+        laneLines.reset()
+        egoSpeed = EgoSpeed(p.mapper) // đo theo hiệu chỉnh mới
+        videoKmh = null
         pipe = p
         pipeKey = key
         pending.set(null)
@@ -158,11 +181,16 @@ class FrameEngine(private val detector: YoloDetector, config: EngineConfig, init
         frameProcMs, lastYoloMs, yoloRuns,
     )
 
-    /** Xử lý một khung chụp lúc [t] (giây, đồng hồ đơn điệu). */
-    fun process(frame: FrameInput, t: Double, speedKmh: Double, policy: SafetyPolicy): EngineOutput {
+    /**
+     * Xử lý một khung chụp lúc [t] (giây, đồng hồ đơn điệu). [measuredKmh]: tốc độ GPS (null = không có) để bộ tự
+     * hoàn thiện căn chỉnh bỏ qua lúc đứng yên / chạy chậm và tự chỉnh thang khoảng cách cho khớp GPS.
+     */
+    fun process(frame: FrameInput, t: Double, speedKmh: Double, policy: SafetyPolicy, measuredKmh: Double? = null): EngineOutput {
         val c = cfg
         gov.forced = c.forcedLevel
         val pipe = ensurePipe(frame.width, frame.height)
+        var grayCache: GrayImage? = null
+        fun gray() = grayCache ?: frame.gray().also { grayCache = it }
 
         // 1) YOLO: rảnh và đã hết khoảng nghỉ theo mức rủi ro -> gửi khung này
         if (!yoloBusy && t - lastYoloT >= yoloIntervalS(last, thermal) - 1e-3) {
@@ -185,7 +213,7 @@ class FrameEngine(private val detector: YoloDetector, config: EngineConfig, init
             val due = pending.get() != null || lp.trackHz <= 0 || t - lastTrackT >= 1 / lp.trackHz - 0.004
             if (due) {
                 val t0 = SystemClock.elapsedRealtimeNanos()
-                val gray = frame.gray()
+                val gray = gray()
                 pipe.templates.trackedLimit = lp.maxTracked
                 val pend = pending.getAndSet(null)
                 val roi = pend?.takeIf { it.narrow }?.crop?.let {
@@ -207,9 +235,26 @@ class FrameEngine(private val detector: YoloDetector, config: EngineConfig, init
             }
         }
 
-        // 3) bộ điều tốc
+        // 3) tự hoàn thiện căn chỉnh: dò 2 vạch làn ~15 lần/giây trên ảnh xám (dùng lại ảnh của bám vết nếu có)
+        //    + tốc độ đo từ vạch kẻ đứt trên cùng 2 vạch đó (để so với GPS)
+        if (!c.autoCalib) {
+            calibStatus = null
+            videoKmh = null
+        } else if (t - lastCalibT >= CALIB_INTERVAL_S) {
+            lastCalibT = t
+            val g = gray()
+            val scale = frame.width.toDouble() / g.width
+            val obs = laneLines.find(g, scale, pipe.mapper)
+            videoKmh = egoSpeed?.update(g, scale, obs, t)
+            calibStatus = calibrator?.update(obs, pipe.mapper, pipe.calib, t, videoKmh, measuredKmh)
+        }
+
+        // 4) bộ điều tốc
         gov.update(t, prepMs + inferMs, procMs, cameraHz, thermal, headroom)
-        return EngineOutput(r, t, stats(frameProc))
+        return EngineOutput(
+            r, t, stats(frameProc), calibStatus.also { st -> if (st?.newCalib != null) calibStatus = st.copy(newCalib = null) },
+            videoKmh,
+        )
     }
 
     /** Khung khóa rộng (dải đường) hay hẹp (quanh điểm tụ, cứ 3 lần có 1) - chỉ thấy xa khi đường không gấp. */
@@ -256,6 +301,7 @@ class FrameEngine(private val detector: YoloDetector, config: EngineConfig, init
     }
 
     private companion object {
+        const val CALIB_INTERVAL_S = 1 / 15.0
         fun ema(cur: Double, v: Double, a: Double) = if (cur == 0.0) v else (1 - a) * cur + a * v
     }
 }
