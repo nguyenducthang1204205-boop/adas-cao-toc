@@ -10,6 +10,7 @@ import org.junit.Test
 import vn.adas.caotoc.detector.FramePacket
 import vn.adas.caotoc.detector.Gray
 import vn.adas.caotoc.detector.Preprocessor
+import vn.adas.caotoc.engine.Nv21Frame
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -240,6 +241,27 @@ class CoreTest {
         close(200.0, g.data[0].toDouble(), 0.0); close(0.0, g.data[1].toDouble(), 0.0)
         val r = Gray.fromPlane(ByteBuffer.wrap(plane), w, h, w, rotate180 = true)
         close(200.0, r.data.last().toDouble(), 0.0)
+    }
+
+    // Camera hành trình USB gửi NV21 (Y rồi V,U xen kẽ): đầu vào YOLO và ảnh xám phải giống hệt cùng ảnh ở dạng I420
+    @Test
+    fun nv21FrameMatchesI420() {
+        val w = 64; val h = 36
+        val rnd = java.util.Random(7)
+        val y = ByteArray(w * h).also(rnd::nextBytes)
+        val u = ByteArray((w / 2) * (h / 2)).also(rnd::nextBytes)
+        val v = ByteArray((w / 2) * (h / 2)).also(rnd::nextBytes)
+        val nv21 = ByteBuffer.allocateDirect(Nv21Frame.size(w, h))
+        nv21.put(y)
+        for (i in u.indices) nv21.put(v[i]).put(u[i])
+        for (rot in listOf(false, true)) {
+            val i420 = FramePacket(w, h, y, w, u, v, w / 2, 1, rot)
+            val frame = Nv21Frame(nv21, w, h, rot) { null }
+            val a = Preprocessor(64, 64).run(i420).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            val b = Preprocessor(64, 64).run(frame.packet()).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            for (i in 0 until a.limit()) assertEquals("rot=$rot, chỉ số $i", a.get(i), b.get(i), 0f)
+            assertTrue(Gray.fromPacket(i420).data.contentEquals(frame.gray().data))
+        }
     }
 
     @Test

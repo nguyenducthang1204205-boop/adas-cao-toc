@@ -73,6 +73,9 @@ dependencies {
     implementation(libs.litert.gpu)
     implementation(libs.litert.gpu.api)
 
+    // Camera hành trình USB (UVC) trên màn hình Android ô tô
+    implementation(libs.uvccamera)
+
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
 }

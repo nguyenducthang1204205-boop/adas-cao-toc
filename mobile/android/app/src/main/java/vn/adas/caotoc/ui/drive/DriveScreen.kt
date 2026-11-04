@@ -16,11 +16,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import vn.adas.caotoc.core.GroundPlaneMapper
 import vn.adas.caotoc.service.GpsState
 
 /**
- * Màn hình lái xe - phần nối: quyền camera / vị trí, camera, ViewModel -> HUD, bảng điều kiện và trợ lý.
+ * Màn hình lái xe - phần nối: quyền camera / vị trí, camera (của máy hoặc camera hành trình USB), ViewModel -> HUD,
+ * bảng điều kiện và trợ lý. Camera USB cũng cần quyền CAMERA (Android 9+).
  * Logic nằm ở [DriveViewModel], phần trình bày ở [DriveHud].
  */
 @Composable
@@ -49,6 +51,18 @@ fun DriveScreen(vm: DriveViewModel, onCalibrate: () -> Unit, onSettings: () -> U
     val chat by vm.chat.collectAsStateWithLifecycle()
     val log by vm.log.snapshot.collectAsStateWithLifecycle()
     val gpsState by vm.gps.state.collectAsStateWithLifecycle()
+    val calib by vm.calib.collectAsStateWithLifecycle()
+    val usb by vm.usb.state.collectAsStateWithLifecycle()
+    val useUsb = usb.selected(s.cameraSource)
+    // kết quả tốt hiện 12 giây rồi ẩn; đang đo / cần chú ý thì giữ lại
+    var calibHidden by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(calib?.message) {
+        val c = calib
+        if (c != null && c.state == "done" && c.ok == true) {
+            delay(12_000)
+            calibHidden = c.message
+        }
+    }
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
 
     val iw = size.first.toDouble(); val ih = size.second.toDouble()
@@ -62,16 +76,19 @@ fun DriveScreen(vm: DriveViewModel, onCalibrate: () -> Unit, onSettings: () -> U
     }
     val error = when {
         !cameraGranted -> "Ứng dụng cần quyền camera. Hãy cấp quyền trong Cài đặt của điện thoại."
-        cameraError != null -> "Lỗi camera: $cameraError"
+        useUsb && usb.problem() != null -> usb.problem()
+        !useUsb && cameraError != null -> "Lỗi camera: $cameraError"
         else -> engineError
     }
     val state = HudState(
         result = hud, mapper = mapper, imageW = iw, imageH = ih,
         speedKmh = vm.speedKmh(s), speedSource = speedSource, policy = s.policy,
         conditionKey = s.conditionKey, modifiers = s.modifierKeys, calibrated = s.calibrated,
-        soundOn = s.alert.soundEnabled, cameraReady = backend != null && cameraGranted,
+        soundOn = s.alert.soundEnabled, cameraReady = backend != null && cameraGranted && (!useUsb || usb.streaming),
         techText = if (s.showTech) vm.techText(stats, s) else null,
         perfNotice = notice, error = error, violations = log.sessionCount,
+        // chưa căn chỉnh lần nào: đã có lời nhắc căn chỉnh, kiểm tra hình thang mặc định không có ý nghĩa
+        calib = calib?.takeIf { s.calibrated && it.message != calibHidden },
     )
     DriveHud(
         state,
@@ -80,12 +97,19 @@ fun DriveScreen(vm: DriveViewModel, onCalibrate: () -> Unit, onSettings: () -> U
             onConditions = { sheet = "conditions" }, onSpeedStep = vm::stepSpeed, onAssistant = { sheet = "assistant" },
             onRetry = {
                 cameraError = null
-                if (!cameraGranted) permissions.launch(arrayOf(Manifest.permission.CAMERA)) else vm.startEngine()
+                when {
+                    !cameraGranted -> permissions.launch(arrayOf(Manifest.permission.CAMERA))
+                    useUsb -> { vm.usb.retry(); vm.startEngine() }
+                    else -> vm.startEngine()
+                }
             },
         ),
         live = vm.live,
         camera = if (cameraGranted) {
-            { CameraPreview(Modifier.fillMaxSize(), lowRes = s.lowCamera, onError = { cameraError = it }, analyzer = vm::onImage) }
+            {
+                CameraView(Modifier.fillMaxSize(), usb = if (useUsb) vm.usb else null, lowRes = s.lowCamera, rotate180 = s.rotate180,
+                    onError = { cameraError = it }, onCamera = vm::onCamera, onImage = vm::onImage, onUsbFrame = vm::onUsbFrame)
+            }
         } else null,
     )
     when (sheet) {

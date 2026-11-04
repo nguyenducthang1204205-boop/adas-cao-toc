@@ -8,6 +8,7 @@ lifecycle = "2.10.0"
 coreKtx = "1.18.0"
 camerax = "1.6.2"
 litert = "1.4.0"
+uvccamera = "0.0.13"
 junit = "4.13.2"
 orgJson = "20250517"
 
@@ -30,6 +31,7 @@ camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" 
 litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
 litert-gpu = { module = "com.google.ai.edge.litert:litert-gpu", version.ref = "litert" }
 litert-gpu-api = { module = "com.google.ai.edge.litert:litert-gpu-api", version.ref = "litert" }
+uvccamera = { module = "org.uvccamera:lib", version.ref = "uvccamera" }
 junit = { module = "junit:junit", version.ref = "junit" }
 org-json = { module = "org.json:json", version.ref = "orgJson" }
 

@@ -21,7 +21,33 @@ powershell -ExecutionPolicy Bypass -File mobile\android\build_apk.ps1 -Install  
 Đường dẫn dự án có dấu ("Đồ án") nên thư mục build được đặt ở `%LOCALAPPDATA%\adas_android_build`
 (xem `android/build.gradle.kts`). Lý do: `java.exe` đọc tham số theo bảng mã ANSI làm hỏng chữ "Đ".
 
-Yêu cầu: Android 8.0 (API 26) trở lên, camera sau; GPS không bắt buộc (không có thì nhập tốc độ tay).
+Yêu cầu: Android 8.0 (API 26) trở lên, chip ARM; camera sau **hoặc** camera hành trình cắm USB; GPS không bắt
+buộc (không có thì nhập tốc độ tay).
+
+## Màn hình Android ô tô + camera hành trình
+
+App chạy được trên màn hình Android gắn taplo, lấy hình từ camera hành trình cắm USB (chuẩn UVC, thư viện
+`org.uvccamera:lib`):
+
+1. Gắn camera sau gương chiếu hậu, giữa kính lái. Đi dây USB của camera xuống cổng USB của màn hình (một dây
+   vừa cấp điện vừa truyền hình).
+2. Cài APK lên màn hình, mở app một lần để cấp quyền camera và vị trí.
+3. Cắm camera: Android hỏi *"Mở ADAS Cao tốc khi kết nối thiết bị USB này?"*. Chọn **Luôn mở**. Từ đó mỗi lần bật
+   máy xe (cổng USB có điện) app tự mở và có sẵn quyền dùng camera.
+4. **Căn chỉnh camera**: chọn loại xe, chọn góc quay ghi trên hộp camera (120–170°), kéo đường chân trời hoặc
+   để nguyên. Khi lái, app tự đo chân trời từ 2 vạch làn và tự chỉnh thang khoảng cách theo GPS của màn hình.
+
+Cài đặt → Camera → *Nguồn camera*: **Tự động** (mặc định: có camera USB thì dùng, không thì camera của máy),
+*Camera của máy*, *Camera hành trình USB*. Không có camera USB thì app dùng camera bất kỳ mà hệ thống khai báo
+(một số màn hình đưa camera AHD phía trước vào Android).
+
+Giới hạn hiện tại:
+- Chưa khử méo ống kính góc rộng: khoảng cách ở giữa ảnh (xe phía trước) dùng được sau khi GPS chỉnh thang,
+  xe ở mép ảnh lệch nhiều hơn.
+- App phải ở màn hình chính mới cảnh báo (chưa chạy nền / bong bóng nổi khi mở bản đồ).
+- Camera chỉ một app dùng được: khi ADAS Cao tốc mở, app ghi hình của hãng không ghi.
+- Thư viện UVC chỉ có bản ARM (không chạy trên máy ảo x86) và căn trang 4 KB (máy dùng trang 16 KB sẽ báo
+  không chạy được camera USB, camera của máy vẫn dùng bình thường).
 
 ## Kiến trúc
 
@@ -43,7 +69,7 @@ android/app/src/main/java/vn/adas/caotoc/
   service/     Âm thanh (SoundPool + giọng nói tiếng Việt), GPS, nhiệt độ máy
   ui/          Jetpack Compose, hệ thiết kế "Night Drive" (cùng token với gui/theme.py)
     drive/       màn hình lái: camera, overlay, HUD, bảng điều kiện đường, Trợ lý AI | Vi phạm
-    calibration/ căn chỉnh camera (kéo 4 điểm, lưới 10-60 m)
+    calibration/ căn chỉnh camera 3 bước (loại xe, chân trời theo cảm biến) + nâng cao: kéo 4 điểm
     settings/    cài đặt (ngưỡng theo dải tốc độ, cảnh báo, hiệu năng, nhận diện)
     benchmark/   đo hiệu năng trên 48 khung video mẫu
     welcome/     màn hình chào + lời nhắc an toàn
@@ -84,8 +110,8 @@ mAP như nhau (`tools/eval_mobile.py`, `docs/ket_qua_mobile.json`):
 
 ## Đã kiểm tra
 
-- 17 unit test JVM: IPM, ngưỡng (kể cả câu giải thích), Kalman, bám vết, giải mã YOLO trên đầu ra thật của
-  mô hình, tiền xử lý, pipeline, bộ điều tốc, nhật ký vi phạm và 342 câu của trợ lý - tất cả khớp Python.
+- 23 unit test JVM: IPM, ngưỡng (kể cả câu giải thích), Kalman, bám vết, giải mã YOLO trên đầu ra thật của
+  mô hình, tiền xử lý (cả khung NV21 của camera USB), pipeline, bộ điều tốc, nhật ký vi phạm và 342 câu của trợ lý - tất cả khớp Python.
 - Máy ảo Android (Pixel 6 Pro, Android 17): màn hình chào, HUD, camera, YOLO → IPM → cảnh báo NGUY HIỂM,
   overlay, bảng Trợ lý AI | Vi phạm.
 - Chưa đo trên điện thoại thật: tốc độ GPU, giọng đọc tiếng Việt, hướng khung camera trên từng máy

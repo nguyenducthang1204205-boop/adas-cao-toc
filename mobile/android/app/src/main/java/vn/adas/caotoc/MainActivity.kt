@@ -27,7 +27,8 @@ import vn.adas.caotoc.ui.welcome.WelcomeScreen
 /**
  * ADAS Cao tốc - bản Android (Kotlin + Jetpack Compose).
  * Cảnh báo khoảng cách an toàn: YOLOv11 (LiteRT) + IPM + ngưỡng theo tốc độ GPS và điều kiện đường.
- * Màn hình ngang, toàn màn hình, luôn sáng khi đang lái.
+ * Màn hình ngang, toàn màn hình, luôn sáng khi đang lái. Chạy được trên điện thoại (camera của máy) và trên màn hình
+ * Android ô tô (camera hành trình cắm USB; cắm camera / bật máy xe thì hệ thống mở app - xem AndroidManifest.xml).
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,6 +41,17 @@ class MainActivity : ComponentActivity() {
         }
         val app = application as AdasApp
         setContent { AdasTheme { AdasNav(app) } }
+    }
+
+    // camera USB mở theo vòng đời màn hình: app ẩn đi thì trả camera cho app ghi hình của hãng
+    override fun onStart() {
+        super.onStart()
+        (application as AdasApp).usbCamera.start()
+    }
+
+    override fun onStop() {
+        (application as AdasApp).usbCamera.stop()
+        super.onStop()
     }
 }
 
@@ -61,11 +73,22 @@ private fun AdasNav(app: AdasApp) {
     when (screen) {
         Screen.DRIVE -> DriveScreen(vm, onCalibrate = { screen = Screen.CALIBRATION }, onSettings = { screen = Screen.SETTINGS })
         Screen.CALIBRATION -> {
-            val (w, h) = vm.imageSize.value
-            CalibrationScreen(s.calibration, w.toDouble(), h.toDouble(), s.lowCamera,
-                onSave = { vm.saveCalibration(it); screen = Screen.DRIVE }, onBack = { screen = Screen.DRIVE })
+            val lens by vm.lens.collectAsStateWithLifecycle()
+            val usb by app.usbCamera.state.collectAsStateWithLifecycle()
+            val external = usb.selected(s.cameraSource)
+            val (w, h) = if (external && usb.width > 0) usb.width to usb.height else vm.imageSize.value
+            // camera hành trình: không có thông số ống kính Camera2, cảm biến nghiêng nằm ở màn hình chứ không ở camera
+            CalibrationScreen(s.calibration, w.toDouble(), h.toDouble(), s.lowCamera, if (external) null else lens, s.rotate180,
+                s.autoCalib, if (external) app.usbCamera else null,
+                onCamera = vm::onCamera,
+                onSave = { c, auto ->
+                    app.settings.update { it.copy(autoCalib = auto) }
+                    vm.saveCalibration(c)
+                    screen = Screen.DRIVE
+                },
+                onBack = { screen = Screen.DRIVE })
         }
-        Screen.SETTINGS -> SettingsScreen(app.settings, vm.alerts, onBenchmark = { screen = Screen.BENCHMARK },
+        Screen.SETTINGS -> SettingsScreen(app.settings, vm.alerts, app.usbCamera, onBenchmark = { screen = Screen.BENCHMARK },
             onBack = { vm.applySettings(); screen = Screen.DRIVE })
         Screen.BENCHMARK -> BenchmarkScreen(app.settings) { screen = Screen.SETTINGS }
     }

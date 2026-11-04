@@ -1,6 +1,5 @@
 package vn.adas.caotoc.ui.calibration
 
-import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,7 +60,8 @@ import androidx.compose.ui.unit.sp
 import vn.adas.caotoc.core.CalibrationConfig
 import vn.adas.caotoc.core.GroundPlaneMapper
 import vn.adas.caotoc.core.Vec2
-import vn.adas.caotoc.ui.drive.CameraPreview
+import vn.adas.caotoc.service.UsbCamera
+import vn.adas.caotoc.ui.drive.CameraView
 import vn.adas.caotoc.ui.drive.CoverTransform
 import vn.adas.caotoc.ui.theme.AppColors
 import vn.adas.caotoc.ui.theme.AppText
@@ -70,13 +70,13 @@ import vn.adas.caotoc.ui.theme.Radii
 import vn.adas.caotoc.ui.theme.Space
 
 /**
- * Căn chỉnh camera (IPM): kéo 4 điểm vào mép trong 2 vạch kẻ làn đang đi, nhập kích thước thật.
- * Giống hộp thoại "Căn chỉnh camera" của bản desktop; lưới 10-60 m vẽ ngay để tự kiểm tra. Ảnh xem trước
- * hiển thị trọn khung (FIT_CENTER) để chạm được cả 4 điểm ở mép ảnh.
+ * Căn chỉnh nâng cao (IPM): kéo 4 điểm vào mép trong 2 vạch kẻ làn đang đi, nhập kích thước thật.
+ * Giống hộp thoại chấm 4 điểm của bản desktop; lưới 10-60 m vẽ ngay để tự kiểm tra. Ảnh xem trước
+ * hiển thị trọn khung (FIT_CENTER) để chạm được cả 4 điểm ở mép ảnh. Mặc định dùng trình 3 bước (CalibrationWizard.kt).
  */
 @Composable
-fun CalibrationScreen(initial: CalibrationConfig, imageW: Double, imageH: Double, lowRes: Boolean,
-                      onSave: (CalibrationConfig) -> Unit, onBack: () -> Unit) {
+internal fun ManualCalibration(initial: CalibrationConfig, imageW: Double, imageH: Double, lowRes: Boolean,
+                               usb: UsbCamera?, rotate180: Boolean, onSave: (CalibrationConfig) -> Unit, onBack: () -> Unit) {
     var points by remember { mutableStateOf(initial.imagePoints) }
     var active by remember { mutableStateOf<Int?>(null) }
     var width by remember { mutableStateOf(fmt(initial.rectWidthM)) }
@@ -90,6 +90,7 @@ fun CalibrationScreen(initial: CalibrationConfig, imageW: Double, imageH: Double
         rectLengthM = read(length, initial.rectLengthM, 2.0, 100.0),
         nearDistanceM = read(near, initial.nearDistanceM, 0.0, 50.0),
         laneHalfWidthM = read(half, initial.laneHalfWidthM, 0.5, 5.0),
+        pose = initial.pose.copy(active = false), // 4 điểm chấm tay: bộ tự hoàn thiện chỉ kiểm tra, không sửa
     )
     val mapper = GroundPlaneMapper.tryCreate(config, imageW, imageH)
     val haptic = LocalHapticFeedback.current
@@ -97,7 +98,7 @@ fun CalibrationScreen(initial: CalibrationConfig, imageW: Double, imageH: Double
 
     Row(Modifier.fillMaxSize().background(AppColors.bg).safeDrawingPadding()) {
         Box(Modifier.weight(1f).fillMaxHeight().padding(Space.md).clip(RoundedCornerShape(Radii.md))) {
-            CameraPreview(Modifier.fillMaxSize(), lowRes = lowRes, fit = PreviewView.ScaleType.FIT_CENTER, analyzer = null)
+            CameraView(Modifier.fillMaxSize(), usb, lowRes, rotate180, contain = true)
             Canvas(
                 Modifier
                     .fillMaxSize()
@@ -156,7 +157,7 @@ fun CalibrationScreen(initial: CalibrationConfig, imageW: Double, imageH: Double
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Quay lại, không lưu") }
                     Spacer(Modifier.width(Space.xs))
-                    Text("Căn chỉnh camera", style = AppText.title.copy(fontSize = 20.sp))
+                    Text("Căn chỉnh nâng cao", style = AppText.title.copy(fontSize = 20.sp))
                 }
                 Hint("1", "Gắn chắc máy ở vị trí dùng khi lái.")
                 Hint("2", "Kéo 1–2 vào mép trong vạch kẻ gần, 3–4 ở xa.")
@@ -190,10 +191,10 @@ fun CalibrationScreen(initial: CalibrationConfig, imageW: Double, imageH: Double
 
 private fun Int.ratio(points: List<Vec2>, w: Double, h: Double) = Vec2(points[this].x * w, points[this].y * h)
 
-private fun fmt(v: Double): String = (if (v == Math.rint(v)) v.toLong().toString() else v.toString()).replace('.', ',')
+internal fun fmt(v: Double): String = (if (v == Math.rint(v)) v.toLong().toString() else v.toString()).replace('.', ',')
 
 @Composable
-private fun Field(label: String, hint: String, value: String, onChange: (String) -> Unit, modifier: Modifier) {
+internal fun Field(label: String, hint: String, value: String, onChange: (String) -> Unit, modifier: Modifier) {
     OutlinedTextField(
         value, onChange, modifier,
         label = { Text(label) }, supportingText = { Text(hint) }, suffix = { Text("m") },

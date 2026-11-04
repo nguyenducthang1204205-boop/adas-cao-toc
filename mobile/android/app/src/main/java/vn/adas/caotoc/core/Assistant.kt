@@ -94,8 +94,19 @@ object OfflineAssistant {
             "thiếu ngủ|ngủ gật|díp mắt|uể oải", "\\bmệt\\b|\\bmỏi\\b"),
     )
 
-    /** \b và \w hiểu chữ Unicode như re của Python ("mù" có ranh giới sau "ù"). */
-    private fun re(pattern: String): Pattern = Pattern.compile(pattern, Pattern.UNICODE_CHARACTER_CLASS)
+    /**
+     * \b và \w hiểu chữ Unicode như re của Python ("mù" có ranh giới sau "ù"). Android luôn dùng lớp ký tự
+     * Unicode nhưng ném IllegalArgumentException nếu truyền cờ UNICODE_CHARACTER_CLASS (làm app thoát ngay
+     * lần hỏi trợ lý đầu tiên); cờ chỉ cần cho JVM của unit test.
+     */
+    private val REGEX_FLAGS = try {
+        Pattern.compile("a", Pattern.UNICODE_CHARACTER_CLASS)
+        Pattern.UNICODE_CHARACTER_CLASS
+    } catch (_: IllegalArgumentException) {
+        0
+    }
+
+    private fun re(pattern: String): Pattern = Pattern.compile(pattern, REGEX_FLAGS)
 
     private class Rule(val key: String, val marked: Pattern, val plain: Pattern)
 

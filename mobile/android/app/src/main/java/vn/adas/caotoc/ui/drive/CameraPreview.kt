@@ -2,6 +2,7 @@ package vn.adas.caotoc.ui.drive
 
 import android.util.Log
 import android.util.Size
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -26,7 +27,8 @@ import java.util.concurrent.Executors
  *
  * Phân tích dùng STRATEGY_KEEP_ONLY_LATEST: khi luồng xử lý còn bận, khung mới thay khung cũ ngay tại camera -
  * không bao giờ xếp hàng hay tăng trễ. [lowRes]: 640x480 cho máy yếu (mức Thấp), còn lại 1280x720 - đủ cho ô vào
- * 640 px bề ngang của mô hình. [analyzer] null: chỉ xem trước (màn hình căn chỉnh).
+ * 640 px bề ngang của mô hình. [analyzer] null: chỉ xem trước (màn hình căn chỉnh). [onCamera]: camera vừa mở
+ * (đọc thông số ống kính cho căn chỉnh, xem service/CameraIntrinsics.kt).
  */
 @Composable
 fun CameraPreview(
@@ -34,6 +36,7 @@ fun CameraPreview(
     lowRes: Boolean,
     fit: PreviewView.ScaleType = PreviewView.ScaleType.FILL_CENTER,
     onError: (String) -> Unit = {},
+    onCamera: (Camera) -> Unit = {},
     analyzer: ((ImageProxy) -> Unit)?,
 ) {
     val context = LocalContext.current
@@ -72,7 +75,11 @@ fun CameraPreview(
                     useCases += analysis
                 }
                 p.unbindAll()
-                p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, *useCases.toTypedArray())
+                // màn hình ô tô thường không có camera sau: dùng camera bất kỳ hệ thống khai báo (camera ngoài / AHD)
+                val camera = if (p.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) CameraSelector.DEFAULT_BACK_CAMERA
+                else p.availableCameraInfos.firstOrNull()?.cameraSelector
+                    ?: throw IllegalStateException("Máy không có camera. Cắm camera hành trình USB rồi chọn nguồn camera trong Cài đặt.")
+                onCamera(p.bindToLifecycle(owner, camera, *useCases.toTypedArray()))
             } catch (e: Exception) {
                 Log.e("CameraPreview", "Không mở được camera", e)
                 onError(e.message ?: e.javaClass.simpleName)
