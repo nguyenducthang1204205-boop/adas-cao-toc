@@ -3,27 +3,29 @@
 import json
 import os
 from dataclasses import asdict
-from typing import Optional
+from typing import Optional, Tuple
 
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
-from PySide6.QtGui import QAction, QKeySequence, QPixmap
+from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QAction, QIntValidator, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
-    QPushButton, QScrollArea, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+    QProgressBar, QPushButton, QScrollArea, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from adas.alert.thresholds import compute_thresholds
 from adas.assistant import AssistantResult, SafetyAssistant
 from adas.config import AppConfig, CalibrationConfig, SafetyPolicy, _from_dict, update_inplace
+from adas.distance.camera_model import generic_calibration
 from adas.formatting import vn_factor, vn_num
 from adas.paths import UI_ASSETS_DIR
 from adas.storage.database import Database
 from adas.stream.sources import classify_source, read_first_frame
 from gui.dialogs.calibration import CalibrationDialog
+from gui.dialogs.calibration_wizard import CalibrationWizard
 from gui.dialogs.history import HistoryDialog
 from gui.dialogs.settings import SettingsDialog
 from gui.dialogs.sources import SourceDialog
-from gui.rendering import icon
+from gui.rendering import icon, icon_pixmap
 from gui.widgets import (
     ChatPanel, ConditionPanel, EventLog, PlayBar, SpeedPanel, StatusCard, VideoStage, fit_to_screen,
     icon_html, perf_text, repolish, set_icon,
@@ -60,6 +62,11 @@ class _FillTabs(QTabWidget):
     """Tab ở cuối cột phải: chỉ đòi kích thước tối thiểu, phần dư của cột dành cho nó.
     (QScrollArea tính chiều cao cột theo kích thước mong muốn - nếu không, cột luôn bị cuộn.)"""
 
+    def minimumSizeHint(self):
+        # Không lấy tổng tối thiểu của nội dung (chat + bảng vi phạm, ~190 px): khung chat tự co lại
+        hint = super().minimumSizeHint()
+        return QSize(hint.width(), min(hint.height(), self.minimumHeight() or hint.height()))
+
     def sizeHint(self):
         return self.minimumSizeHint()
 
@@ -81,6 +88,9 @@ class MainWindow(QMainWindow):
         self._old_workers = []
         self._has_frame = False             # phiên hiện tại đã có khung hình nào chưa
         self._notice_dismissed = set()      # nguồn đã tắt nhắc "chưa căn chỉnh"
+        self._frame_idx = 0                 # khung đang phát (để trình căn chỉnh dò điểm tụ quanh đó)
+        self._calib_msg = None              # thông báo căn chỉnh khi chạy đang hiện
+        self._video_fps = 0.0
 
         self.setWindowTitle("Hệ thống cảnh báo khoảng cách an toàn trên cao tốc - YOLOv11 + IPM")
         self._build_actions()
@@ -88,6 +98,8 @@ class MainWindow(QMainWindow):
         self._build_body()
         self._build_statusbar()
         fit_to_screen(self, 1600, 900, ratio=0.96)
+        if self.screen().availableGeometry().height() < 1000:
+            self.setWindowState(Qt.WindowState.WindowMaximized)   # khôi phục thì về kích thước vừa màn hình
         self._update_actions()
         self._update_chat_source()
         self._policy_changed()
@@ -221,6 +233,115 @@ class MainWindow(QMainWindow):
         f.hide()
         return f
 
+    def _build_calib_bar(self) -> QFrame:
+        """Tiến độ tự hoàn thiện căn chỉnh khi chạy (adas/distance/online_calib.py) và kết quả tự kiểm tra."""
+        f = QFrame()
+        f.setObjectName("calibBar")
+        lay = QHBoxLayout(f)
+        lay.setContentsMargins(14, 5, 8, 5)
+        lay.setSpacing(10)
+        self.calib_icon = QLabel()
+        self.calib_text = QLabel()
+        self.calib_text.setWordWrap(True)
+        self.calib_progress = QProgressBar()
+        self.calib_progress.setRange(0, 100)
+        self.calib_progress.setFixedSize(150, 14)
+        self.calib_go = QPushButton("Căn chỉnh lại")
+        self.calib_go.setObjectName("link")
+        self.calib_go.clicked.connect(self.calibrate)
+        # Video không có GPS: nhập tốc độ đang in trên hình ngay lúc video chạy (không dừng). Lúc bắt đầu gõ là lúc
+        # đọc số, nên ghi thời điểm video khi gõ ký tự đầu tiên.
+        self.calib_ask = QWidget()
+        ask = QHBoxLayout(self.calib_ask)
+        ask.setContentsMargins(0, 0, 0, 0)
+        ask.setSpacing(6)
+        self.calib_speed = QLineEdit()
+        self.calib_speed.setValidator(QIntValidator(20, 200, self))
+        self.calib_speed.setPlaceholderText("vd: 74")
+        self.calib_speed.setFixedWidth(84)
+        self.calib_speed.setToolTip("Tốc độ xe đang in trên video (vd: 74KM/H ở góc ảnh). Video vẫn chạy; "
+                                    "app so số này với tốc độ đo từ vạch kẻ đứt lúc bạn bắt đầu gõ.")
+        self.calib_speed.textEdited.connect(self._speed_typing)
+        self.calib_speed.returnPressed.connect(self._speed_submit)
+        use = QPushButton("Dùng")
+        use.clicked.connect(self._speed_submit)
+        ask.addWidget(QLabel("Tốc độ trên video:"))
+        ask.addWidget(self.calib_speed)
+        ask.addWidget(QLabel("km/h"))
+        ask.addWidget(use)
+        self.calib_ask.hide()
+        self._speed_t = None                # thời điểm video lúc bắt đầu gõ tốc độ
+        close = QPushButton()
+        set_icon(close, "close_rounded", "muted", 16)
+        close.setFixedWidth(30)
+        close.setToolTip("Ẩn")
+        close.clicked.connect(f.hide)
+        lay.addWidget(self.calib_icon)
+        lay.addWidget(self.calib_text, 1)
+        lay.addWidget(self.calib_progress)
+        lay.addWidget(self.calib_ask)
+        lay.addWidget(self.calib_go)
+        lay.addWidget(close)
+        self._calib_hide = QTimer(self)
+        self._calib_hide.setSingleShot(True)
+        self._calib_hide.timeout.connect(f.hide)
+        f.hide()
+        return f
+
+    def _speed_typing(self, text: str):
+        if not text:
+            self._speed_t = None
+        elif self._speed_t is None:
+            self._speed_t = self._video_t()
+
+    def _speed_submit(self):
+        text = self.calib_speed.text()
+        if self.worker is None or not self.calib_speed.hasAcceptableInput():
+            return
+        t = self._speed_t if self._speed_t is not None else self._video_t()
+        self.worker.speed_reference(t, float(text))
+        self.calib_speed.clear()
+        self._speed_t = None
+        self.calib_ask.hide()
+        self.calib_text.setText(f"Đã nhận {text} km/h - đang so với tốc độ đo từ vạch kẻ đứt lúc đó…")
+
+    def _video_t(self) -> float:
+        """Thời điểm video đang hiện (giây), cùng thang thời gian với luồng xử lý (khung / fps)."""
+        return self._frame_idx / self._video_fps if self._video_fps > 0 else 0.0
+
+    def _update_calib_bar(self, st: Optional[dict]):
+        if st is None:
+            self.calib_bar.hide()
+            self._calib_msg = None
+            return
+        if st["state"] == "collecting":
+            self.calib_progress.setValue(st["progress"])
+        ask = bool(st.get("ask_speed"))
+        key = (st["state"], st["message"], ask)
+        if key == self._calib_msg:
+            return
+        self._calib_msg = key
+        state = st["state"]
+        if state == "collecting":
+            name, color = "straighten_outlined", "accent"
+        elif state == "done" and st["ok"]:
+            name, color = "check_circle_rounded", "safe"
+        else:
+            name, color = "error_outline_rounded", "warning"
+        self.calib_icon.setPixmap(icon_pixmap(name, color, 18))
+        self.calib_text.setText(st["message"])
+        self.calib_progress.setVisible(state == "collecting")
+        self.calib_ask.setVisible(ask)
+        self.calib_go.setVisible(state != "collecting" and not st["ok"] and not ask)
+        self.calib_bar.setProperty("state", state)
+        repolish(self.calib_bar)
+        self.calib_bar.show()
+        # kết quả tốt: hiện 15 s rồi tự ẩn; đang đo / cần chú ý / đang mời nhập tốc độ: giữ lại
+        if state == "done" and st["ok"] and not ask:
+            self._calib_hide.start(15000)
+        else:
+            self._calib_hide.stop()
+
     def _build_body(self):
         central = QWidget()
         cv = QVBoxLayout(central)
@@ -228,6 +349,8 @@ class MainWindow(QMainWindow):
         cv.setSpacing(0)
         self.notice = self._build_notice()
         cv.addWidget(self.notice)
+        self.calib_bar = self._build_calib_bar()
+        cv.addWidget(self.calib_bar)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
@@ -253,8 +376,8 @@ class MainWindow(QMainWindow):
         # Phải: trạng thái, tốc độ, điều kiện đường, trợ lý AI / nhật ký
         right = QWidget()
         rl = QVBoxLayout(right)
-        rl.setContentsMargins(10, 10, 10, 10)
-        rl.setSpacing(10)
+        rl.setContentsMargins(8, 8, 8, 8)
+        rl.setSpacing(8)
         self.status_card = StatusCard()
         rl.addWidget(self.status_card)
         self.speed_panel = SpeedPanel(self.cfg.speed_kmh)
@@ -277,7 +400,9 @@ class MainWindow(QMainWindow):
             lambda n: self.tabs.setTabText(1, f"Vi phạm ({n})" if n else "Vi phạm"))
         tabs.addTab(self.chat, icon("smart_toy_outlined", "accent", 18), "Trợ lý AI")
         tabs.addTab(self.events, icon("receipt_long_outlined", "accent", 18), "Vi phạm")
-        tabs.setMinimumHeight(180)
+        tabs.setMinimumHeight(120)
+        self.chat.source_label.setMinimumHeight(tabs.tabBar().sizeHint().height())
+        tabs.setCornerWidget(self.chat.source_label, Qt.Corner.TopRightCorner)
         self.tabs = tabs
         rl.addWidget(tabs, 1)
 
@@ -370,7 +495,8 @@ class MainWindow(QMainWindow):
             return None, ""
         if cal is None:
             return False, ""
-        kind = {"auto": "tự động", "manual": "thủ công"}.get(cal["method"], "chuyển từ bản cũ")
+        kind = {"auto": "tự động", "manual": "thủ công", "pose": "chiều cao + chân trời",
+                "online": "tự hoàn thiện khi chạy"}.get(cal["method"], "chuyển từ bản cũ")
         return True, f"Đã căn chỉnh ({kind}, {cal['created_at'][:16]}) - có thể căn chỉnh lại bất cứ lúc nào"
 
     def _refresh_source_state(self):
@@ -401,8 +527,12 @@ class MainWindow(QMainWindow):
             self._notice_dismissed.add(self.source_spec)
         self.notice.hide()
 
-    def _activate_source(self, spec: str) -> int:
-        """Đăng ký nguồn vào CSDL và nạp hiệu chỉnh IPM riêng của nguồn (nếu có)."""
+    def _activate_source(self, spec: str) -> Tuple[int, bool]:
+        """
+        Đăng ký nguồn vào CSDL và nạp hiệu chỉnh IPM riêng của nguồn. Trả về (id nguồn, đã có căn chỉnh riêng).
+        Nguồn chưa có căn chỉnh: KHÔNG dùng lại căn chỉnh của nguồn trước (camera khác -> chân trời, tiêu cự sai:
+        dò làn lệch, đo tốc độ lấy mẫu trên chân trời thật ra ~0 km/h); về hình học mặc định, luồng xử lý tự khởi tạo.
+        """
         db = Database()
         source_id = db.register_source(spec, classify_source(spec), os.path.basename(spec) or spec)
         cal = db.latest_calibration(source_id)
@@ -413,7 +543,9 @@ class MainWindow(QMainWindow):
                 update_inplace(self.cfg.calibration, calib)
                 self.cfg.save(f"Nạp hiệu chỉnh IPM của nguồn: {name}")
                 self.statusBar().showMessage(f"Đã nạp ma trận camera #{cal['id']} của nguồn '{name}'")
-        return source_id
+        else:
+            update_inplace(self.cfg.calibration, generic_calibration(self.cfg.calibration))
+        return source_id, cal is not None
 
     # ------------------------------------------------------------------
     # Điều khiển xử lý
@@ -431,16 +563,18 @@ class MainWindow(QMainWindow):
         if not self.source_spec:
             self.open_video()
             return
-        self.source_id = self._activate_source(self.source_spec)
+        self.source_id, has_calib = self._activate_source(self.source_spec)
         self._refresh_source_state()
         w = ProcessingWorker(self.cfg, self.source_spec, record=self.act_record.isChecked(),
-                             source_id=self.source_id)
+                             source_id=self.source_id, auto_init=not has_calib)
         w.frame_ready.connect(self._on_frame)
         w.session_started.connect(self.events.start_session)
         w.violation.connect(self.events.on_violation)
         w.status.connect(self._on_status)
         w.failed.connect(self._on_failed)
         w.progress.connect(self._on_progress)
+        w.calibration_refined.connect(self._on_calibration_refined)
+        w.calibration_initialized.connect(self._on_calibration_initialized)
         w.finished.connect(lambda w=w: self._on_finished(w))
         self.worker = w
         self._has_frame = False
@@ -448,6 +582,7 @@ class MainWindow(QMainWindow):
         self._show_welcome(False)
         self.stage.set_message("Đang mở nguồn và tải mô hình nhận diện…")
         self.status_card.reset("Đang khởi động…")
+        self._update_calib_bar(None)
         self.playbar.reset()
         if classify_source(self.source_spec) in ("camera", "stream"):
             self.playbar.set_live("TRỰC TIẾP")
@@ -520,10 +655,13 @@ class MainWindow(QMainWindow):
         self.status_card.update_stats(stats)
         self.speed_panel.set_measured(stats["speed_kmh"] if stats.get("speed_auto") else None)
         self.perf_label.setText(perf_text(stats))
+        self._update_calib_bar(stats.get("calib"))
         self.playbar.set_info(f"{overlay.width()}×{overlay.height()} · {stats['fps']:.0f} FPS")
         self.last_stats = stats
 
     def _on_progress(self, idx: int, total: int, fps: float):
+        self._frame_idx = idx
+        self._video_fps = fps
         self.playbar.set_progress(idx, total, fps)
 
     # ------------------------------------------------------------------
@@ -571,9 +709,10 @@ class MainWindow(QMainWindow):
         a = self.cfg.assistant
         if a.use_cloud:
             key = "API key đã cấu hình" if self.api_key else "dùng thông tin xác thực mặc định"
-            self.chat.set_source(f"Chế độ: Claude ({a.model}) · {key} · tự chuyển offline khi lỗi")
+            self.chat.set_source(f"Claude · {a.model}",
+                                 f"Chế độ: Claude ({a.model}) · {key} · tự chuyển offline khi lỗi")
         else:
-            self.chat.set_source("Chế độ: trợ lý offline · miễn phí, không cần Internet")
+            self.chat.set_source("Offline · miễn phí", "Chế độ: trợ lý offline · miễn phí, không cần Internet")
 
     def _scene_text(self) -> str:
         s = self.last_stats
@@ -629,9 +768,11 @@ class MainWindow(QMainWindow):
     # Hiệu chỉnh & cài đặt
     # ------------------------------------------------------------------
 
-    def calibrate(self):
+    def calibrate(self, *_, advanced: bool = False):
+        """Trình căn chỉnh 3 bước (mặc định) hoặc chấm 4 điểm (advanced / chọn từ trình căn chỉnh)."""
         frame = self.worker.last_frame if self.worker is not None else None
         video_path = self.source_spec
+        start_frame = self._frame_idx if self.worker is not None else 0
         if frame is None and self.source_spec:
             frame = read_first_frame(self.source_spec)
         if frame is None:
@@ -642,33 +783,65 @@ class MainWindow(QMainWindow):
                 return
             frame = read_first_frame(path)
             video_path = path
+            start_frame = 0
             if frame is None:
                 QMessageBox.warning(self, "Căn chỉnh camera", "Không đọc được khung hình.")
                 return
         was_paused = self.act_pause.isChecked()
         if self.worker and not was_paused:
             self.worker.set_paused(True)
-        dlg = CalibrationDialog(frame.copy(), self.cfg.calibration, self,
-                                video_path=video_path, speed_kmh=self.cfg.speed_kmh)
-        if dlg.exec():
-            update_inplace(self.cfg.calibration, dlg.result_calib)
-            self.cfg.save("Căn chỉnh camera (IPM)")
-            msg = "Đã áp dụng căn chỉnh camera mới."
-            if video_path:
-                # Lưu riêng cho nguồn để lần sau mở lại nguồn này không phải hiệu chỉnh lại
-                db = Database()
-                sid = db.register_source(video_path, classify_source(video_path),
-                                         os.path.basename(video_path) or video_path)
-                cid = db.save_calibration(sid, asdict(self.cfg.calibration), (frame.shape[1], frame.shape[0]),
-                                          dlg.method, dlg.note)
-                msg += (f" Đã lưu ma trận camera #{cid} cho nguồn "
-                        f"'{os.path.basename(video_path) or video_path}'.")
-            if self.worker:
-                self.worker.calibration_changed()
-            self.statusBar().showMessage(msg)
-            self._refresh_source_state()
+        if advanced:
+            dlg = CalibrationDialog(frame.copy(), self.cfg.calibration, self,
+                                    video_path=video_path, speed_kmh=self.cfg.speed_kmh)
+        else:
+            is_video = bool(video_path) and classify_source(video_path) == "video"
+            dlg = CalibrationWizard(frame.copy(), self.cfg.calibration, self,
+                                    video_path=video_path if is_video else None, start_frame=start_frame,
+                                    auto_calib=self.cfg.auto_calib)
+        accepted = dlg.exec()
+        if accepted:
+            if not advanced:
+                self.cfg.auto_calib = dlg.auto_calib.isChecked()
+            self._apply_calibration(dlg.result_calib, dlg.method, dlg.note, video_path, frame.shape,
+                                    "Căn chỉnh camera (IPM)")
         if self.worker and not was_paused:
             self.worker.set_paused(False)
+        if not accepted and not advanced and dlg.advanced:
+            self.calibrate(advanced=True)
+
+    def _apply_calibration(self, calib: CalibrationConfig, method: str, note: str, video_path: Optional[str],
+                           shape, reason: str):
+        update_inplace(self.cfg.calibration, calib)
+        self.cfg.save(reason)
+        msg = "Đã áp dụng căn chỉnh camera mới."
+        if video_path:
+            # Lưu riêng cho nguồn để lần sau mở lại nguồn này không phải hiệu chỉnh lại
+            db = Database()
+            sid = db.register_source(video_path, classify_source(video_path),
+                                     os.path.basename(video_path) or video_path)
+            cid = db.save_calibration(sid, asdict(self.cfg.calibration), (shape[1], shape[0]), method, note)
+            msg += (f" Đã lưu ma trận camera #{cid} cho nguồn "
+                    f"'{os.path.basename(video_path) or video_path}'.")
+        if self.worker:
+            self.worker.calibration_changed()
+        self.statusBar().showMessage(msg)
+        self._refresh_source_state()
+
+    def _on_calibration_refined(self, calib: CalibrationConfig, note: str):
+        """Luồng xử lý vừa tự hoàn thiện căn chỉnh: áp dụng, lưu thành 1 dòng mới (bản cũ vẫn còn trong lịch sử)."""
+        w = self.sender()
+        if w is None or w is not self.worker or w.last_frame is None:
+            return
+        self._apply_calibration(calib, "online", note, self.source_spec, w.last_frame.shape,
+                                "Tự hoàn thiện căn chỉnh camera khi chạy")
+
+    def _on_calibration_initialized(self, calib: CalibrationConfig, note: str):
+        """Nguồn mới chưa có căn chỉnh: luồng xử lý vừa tự khởi tạo từ vạch kẻ -> áp dụng, lưu cho nguồn này."""
+        w = self.sender()
+        if w is None or w is not self.worker or w.last_frame is None:
+            return
+        self._apply_calibration(calib, "pose", note, self.source_spec, w.last_frame.shape,
+                                "Tự khởi tạo căn chỉnh camera cho nguồn mới")
 
     def open_settings(self):
         dlg = SettingsDialog(self.cfg, self.api_key, self)

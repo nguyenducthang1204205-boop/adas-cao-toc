@@ -347,8 +347,23 @@ def test_database():
         cal = db2.latest_calibration(1)
         assert cal is not None and cal["method"] == "imported" and cal["frame_width"] == 640
         assert "calibration_json" not in db2.list_sources()[0].keys()
+
+        # Nâng cấp phiên bản 3 -> 4: ràng buộc CHECK của camera_calibrations.method thêm 'pose', 'online'
+        from adas.storage.database import SCHEMA
+        v3 = Path(tmp) / "v3.db"
+        con = sqlite3.connect(str(v3))
+        con.executescript(SCHEMA.replace("'imported', 'pose', 'online'", "'imported'") + "PRAGMA user_version = 3;")
+        assert "'online'" not in con.execute("SELECT sql FROM sqlite_master WHERE name = 'camera_calibrations'").fetchone()[0]
+        con.execute("INSERT INTO camera_calibrations(source_id, created_at, method, frame_width, frame_height, "
+                    "homography_matrix, params_json) VALUES (NULL, 'x', 'manual', 640, 360, '[]', '{}')")
+        con.commit()
+        con.close()
+        db3 = Database(v3)
+        cid = db3.save_calibration(None, asdict(cfg.calibration), (640, 360), "online", "tự hoàn thiện")
+        rows = {r["id"]: r["method"] for r in db3.list_calibrations()}
+        assert rows == {1: "manual", cid: "online"} and cid == 2, rows
     print("[OK] CSDL: cấu hình + lịch sử, nguồn, ma trận camera, phiên, vi phạm, view, ràng buộc, "
-          "xóa dây chuyền, nâng cấp lược đồ v2→v3")
+          "xóa dây chuyền, nâng cấp lược đồ v2→v3→v4")
 
 
 def test_camera_matrix():
@@ -374,6 +389,158 @@ def test_camera_matrix():
         assert abs(m["focal_px"] - f) < 0.5 and abs(m["camera_height_m"] - h) < 1e-3
         assert abs(m["camera_offset_m"] - d) < 1e-3 and abs(m["pitch_deg"] - pitch) < 0.01
     print("[OK] Ma trận camera: phân rã H tìm lại đúng f, chiều cao, vị trí, góc chúc (3 camera giả lập)")
+
+
+def test_camera_model():
+    """Căn chỉnh theo tư thế: 4 điểm sinh ra phải cho đúng camera (f, chiều cao, đầu xe, góc chúc) và đảo lại được."""
+    import copy
+    from adas.config import CalibrationConfig
+    from adas.distance.camera_model import PoseCamera, calib_from_pose, pose_from_calib
+
+    base = CalibrationConfig()
+    for (w, hh), focal_w, height, bumper, vp, roll in [((1280, 720), 0.62, 1.25, 2.0, (0.5, 0.5), 0.0),
+                                                        ((640, 360), 0.66, 1.55, 2.1, (0.53, 0.46), 1.5),
+                                                        ((1920, 1080), 0.80, 2.3, 0.4, (0.47, 0.55), -2.0)]:
+        pose = copy.deepcopy(base.pose)
+        pose.focal_w, pose.height_m, pose.bumper_m, pose.roll_deg = focal_w, height, bumper, roll
+        pose.vp_x, pose.vp_y = vp
+        c = calib_from_pose(pose, (w, hh), base)
+        mapper, cam = GroundPlaneMapper(c, (w, hh)), PoseCamera(c.pose, (w, hh))
+        m = mapper.model
+        assert abs(m["focal_px"] - focal_w * w) < 0.5 and abs(m["camera_height_m"] - height) < 1e-3, m
+        assert abs(m["camera_offset_m"] - bumper) < 1e-3 and abs(m["pitch_deg"] - cam.pitch_deg) < 0.01, m
+        for u, v in ((0.5 * w, 0.8 * hh), (0.2 * w, 0.95 * hh), (0.7 * w, 0.62 * hh)):
+            g = mapper.image_to_ground(np.array([[u, v]]))[0]
+            assert np.allclose(g, cam.image_to_ground(u, v), atol=1e-3), (g, cam.image_to_ground(u, v))
+        plain = CalibrationConfig(image_points=c.image_points, rect_width_m=c.rect_width_m,
+                                  rect_length_m=c.rect_length_m, near_distance_m=c.near_distance_m)
+        back = pose_from_calib(plain, (w, hh))
+        assert abs(back.vp_x - vp[0]) < 1e-4 and abs(back.vp_y - vp[1]) < 1e-4 and abs(back.roll_deg - roll) < 0.02
+        assert abs(back.height_m - height) < 0.01 and abs(back.focal_w - focal_w) < 1e-4, back
+    print("[OK] Mô hình camera: tư thế -> 4 điểm -> H đúng f, chiều cao, đầu xe, góc chúc; đảo lại ra đúng tư thế")
+
+
+def test_auto_init():
+    """
+    Nguồn chưa có căn chỉnh: tự khởi tạo từ điểm tụ chỉ khi NEED lần đo liên tiếp khớp nhau (bỏ qua lần lệch đơn
+    lẻ), giữ cài đặt hành lang / tầm đo của người dùng, và thôi thử khi đường không có vạch kẻ.
+    """
+    import adas.distance.autocalib as ac
+    from adas.config import CalibrationConfig
+    from adas.distance.camera_model import AutoInitializer
+
+    W, Hh = 1280, 720
+    base = CalibrationConfig(lane_half_width_m=1.6, max_range_m=120.0)
+    base.pose.vp_y, base.pose.focal_w, base.pose.focal_source = 0.53, 0.66, "speed"   # căn chỉnh của camera khác
+    frame = np.zeros((Hh, W, 3), np.uint8)
+    orig = ac.estimate_vanishing_point
+    try:
+        # 3/5 lần đầu lệch (xe che, chữ sơn trên đường) -> chưa nhận; đa số khớp quanh hàng 478 -> nhận
+        seq = iter([(600, 477), (590, 540), (595, 530), (606, 545), (589, 478), (602, 476), (598, 475)])
+        ac.estimate_vanishing_point = lambda frames: next(seq)
+        init, got, n = AutoInitializer((W, Hh)), None, 0
+        while got is None:
+            got = init.update(frame, base)
+            n += 1
+        calib, note = got
+        assert init.windows == 7 and n == 7 * AutoInitializer.WINDOW * AutoInitializer.EVERY, (init.windows, n)
+        assert abs(calib.pose.vp_y * Hh - 478) < 1 and abs(calib.pose.vp_x * W - 598) < 1, calib.pose
+        assert calib.pose.active and calib.pose.focal_source == "fov" and abs(calib.pose.focal_w - 0.66) > 0.05
+        assert calib.lane_half_width_m == 1.6 and calib.max_range_m == 120.0 and "478" in note
+
+        def no_lines(frames):
+            raise RuntimeError("không có vạch")
+        ac.estimate_vanishing_point = no_lines
+        init = AutoInitializer((W, Hh))
+        for _ in range(AutoInitializer.MAX_WINDOWS * AutoInitializer.WINDOW * AutoInitializer.EVERY):
+            assert init.update(frame, base) is None
+        assert init.failed
+    finally:
+        ac.estimate_vanishing_point = orig
+    print("[OK] Tự khởi tạo căn chỉnh: chỉ nhận khi 5 lần đo điểm tụ khớp nhau, không mang tiêu cự camera khác")
+
+
+def test_online_calib():
+    """
+    Video tổng hợp từ camera có tư thế biết trước (vạch đứt trôi ở 80 km/h). Bắt đầu từ tư thế sai (điểm tụ lệch,
+    chiều cao theo loại xe, tiêu cự giả định): tự hoàn thiện phải tìm lại điểm tụ, chiều cao (theo làn 3,75 m) và
+    tiêu cự (theo tốc độ người dùng gõ khi video đang chạy). Chạy lại với bản đã hoàn thiện không lưu bản trùng.
+    Căn chỉnh 4 điểm thì chỉ kiểm tra, không sửa.
+    """
+    import copy
+    import cv2
+    from adas.config import AppConfig, CalibrationConfig, update_inplace
+    from adas.distance.camera_model import calib_from_pose
+    from adas.pipeline import ADASPipeline
+
+    class NoDetector:
+        def detect(self, frame, track=True):
+            return []
+
+    w, hh, fps, v_kmh = 1280, 720, 30.0, 80.0
+    base = CalibrationConfig()
+    truth = copy.deepcopy(base.pose)
+    truth.focal_w, truth.height_m, truth.bumper_m, truth.vp_x, truth.vp_y = 0.62, 1.30, 2.0, 0.51, 0.47
+    true_map = GroundPlaneMapper(calib_from_pose(truth, (w, hh), base), (w, hh))
+    rng = np.random.default_rng(2)
+
+    def quad(img, x0, y0, y1):
+        q = np.array([[x0 - 0.08, y0], [x0 + 0.08, y0], [x0 + 0.08, y1], [x0 - 0.08, y1]])
+        cv2.fillConvexPoly(img, np.round(true_map.ground_to_image(q) * 16).astype(np.int32),
+                           (235, 235, 235), cv2.LINE_AA, 4)
+
+    def frame(t):
+        img = np.full((hh, w, 3), 95, np.uint8)
+        img[: int(true_map.horizon_y) + 2] = (200, 180, 160)
+        img = np.clip(img + rng.normal(0, 6, img.shape), 0, 255).astype(np.uint8)
+        travel = v_kmh / 3.6 * t
+        for n in range(-1, 8):
+            y0 = n * 12.0 - travel % 12.0
+            if y0 + 3.0 > 0:
+                quad(img, -1.875, max(y0, 0.0), y0 + 3.0)
+        quad(img, 1.875, 0.0, 80.0)
+        return img
+
+    def run(calib, seconds, typed=None):
+        cfg = AppConfig()
+        update_inplace(cfg.calibration, calib)
+        pipe = ADASPipeline(cfg, NoDetector(), (w, hh))
+        statuses = []
+        for i in range(int(seconds * fps)):
+            if typed and i == int(typed[1] * fps):    # (bắt đầu gõ lúc, bấm Dùng lúc, km/h): video vẫn chạy
+                pipe.online_calib.add_reference(typed[0], typed[2])
+            r = pipe.process(frame(i / fps), i / fps)
+            statuses.append(r.calib)
+            if r.calib is not None and r.calib.new_calib is not None:
+                update_inplace(cfg.calibration, r.calib.new_calib)
+                pipe.update_calibration()
+        return cfg.calibration, statuses
+
+    start = copy.deepcopy(truth)
+    start.vp_x, start.vp_y, start.height_m, start.focal_w = 0.51 + 12 / w, 0.47 - 9 / hh, 1.45, 0.0
+    got, st = run(calib_from_pose(start, (w, hh), base), 7.5, typed=(2.0, 3.5, v_kmh))
+    done = [s for s in st if s is not None and s.state == "done"]
+    assert done and st[0].state == "collecting" and st[0].ask_speed, [s.message for s in st if s][-1:]
+    assert not st[-1].ask_speed and got.pose.focal_source == "speed", (st[-1].message, got.pose.focal_source)
+    p = got.pose
+    assert p.refined and abs(p.vp_x - truth.vp_x) * w < 2 and abs(p.vp_y - truth.vp_y) * hh < 2, p
+    assert abs(p.height_m / truth.height_m - 1) < 0.03 and abs(p.focal_w / truth.focal_w - 1) < 0.05, p
+    print(f"[OK] Tự hoàn thiện căn chỉnh: điểm tụ lệch {(p.vp_x - truth.vp_x) * w:+.1f}/{(p.vp_y - truth.vp_y) * hh:+.1f} px, "
+          f"chiều cao {p.height_m:.2f} m (thật {truth.height_m}), tiêu cự {p.focal_w * w:.0f} px "
+          f"(thật {truth.focal_w * w:.0f}) - {done[0].message}")
+
+    again, st = run(got, 6.0)             # lần chạy sau, camera không đổi: chỉ kiểm tra, không lưu bản trùng
+    last = [s for s in st if s is not None][-1]
+    assert last.state == "done" and all(s.new_calib is None for s in st if s) and again == got, last
+    print(f"[OK] Chạy lại với bản đã tự hoàn thiện không lưu bản trùng: {last.message}")
+
+    plain =CalibrationConfig(image_points=got.image_points, rect_width_m=got.rect_width_m,
+                              rect_length_m=got.rect_length_m, near_distance_m=got.near_distance_m)
+    kept, st = run(plain, 6.0)
+    last = [s for s in st if s is not None][-1]
+    assert last.state == "done" and "làn đo được" in last.message and not kept.pose.active, last
+    assert kept.image_points == plain.image_points and all(s.new_calib is None for s in st if s)
+    print(f"[OK] Căn chỉnh 4 điểm chỉ được kiểm tra, không bị sửa: {last.message}")
 
 
 def test_pipeline(cfg: AppConfig, image_dir: Path, n: int = 4):
@@ -424,6 +591,9 @@ if __name__ == "__main__":
     test_thresholds()
     test_alert()
     test_camera_matrix()
+    test_camera_model()
+    test_auto_init()
+    test_online_calib()
     test_database()
     default_dir = ROOT.parent / "DEMO" / "Distance Estimation Model.v1i.yolov11" / "test" / "images"
     test_pipeline(cfg, Path(sys.argv[1]) if len(sys.argv) > 1 else default_dir)
