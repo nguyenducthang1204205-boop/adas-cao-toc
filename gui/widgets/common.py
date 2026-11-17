@@ -105,8 +105,8 @@ class Card(QFrame):
         super().__init__(parent)
         self.setObjectName("card")
         self.body = QVBoxLayout(self)
-        self.body.setContentsMargins(16, 14, 16, 14)
-        self.body.setSpacing(8)
+        self.body.setContentsMargins(14, 10, 14, 10)
+        self.body.setSpacing(6)
         if title:
             self.title_row = QHBoxLayout()
             self.title_row.setSpacing(6)

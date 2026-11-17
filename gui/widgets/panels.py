@@ -25,7 +25,7 @@ class DistanceGauge(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(36)
+        self.setFixedHeight(30)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.safe_m: Optional[float] = None
         self.danger_m: Optional[float] = None
@@ -40,7 +40,7 @@ class DistanceGauge(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w = self.width()
-        top, bar_h = 6.0, 6.0
+        top, bar_h = 4.0, 6.0
         if not self.safe_m:
             p.setBrush(QColor(C["surface2"]))
             p.setPen(Qt.PenStyle.NoPen)
@@ -88,9 +88,13 @@ class StatusCard(Card):
         self.distance = QLabel()
         self.distance.setObjectName("bigValue")
         self.distance.setTextFormat(Qt.TextFormat.RichText)
-        self.body.addWidget(self.distance)
         self.lead_info = muted("Chưa chạy giám sát")
-        self.body.addWidget(self.lead_info)
+        self.lead_info.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(self.distance)
+        top.addWidget(self.lead_info, 1)
+        self.body.addLayout(top)
         self.gauge = DistanceGauge()
         self.body.addWidget(self.gauge)
         metrics = QFrame()
@@ -204,10 +208,11 @@ class SpeedPanel(Card):
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         for i, (v, gap) in enumerate(SPEED_STEPS):
-            b = QPushButton(f"{v}\nkm/h" if i == 0 else f"≤ {v}\nkm/h")
+            b = QPushButton(f"{v} km/h" if i == 0 else f"≤ {v} km/h")
             b.setObjectName("speedStep")
             b.setCheckable(True)
-            b.setMinimumHeight(44)
+            b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)   # chia đều bề rộng thẻ
+            b.setMinimumHeight(32)
             rng = f"{v} km/h" if i == 0 else f"trên {SPEED_STEPS[i - 1][0]} đến {v} km/h"
             b.setToolTip(f"Tốc độ {rng}: quy định giữ tối thiểu {gap:.0f} m khi đường khô ráo")
             self.group.addButton(b, i)
@@ -282,7 +287,7 @@ class SpeedPanel(Card):
             self.measured_label.hide()
         elif self._measured is not None:
             self.measured_label.setText(
-                f"<span style='font-size:24pt; font-weight:700'>{self._measured:.0f}</span>"
+                f"<span style='font-size:20pt; font-weight:700'>{self._measured:.0f}</span>"
                 f"<span style='color:{C['muted']}; font-size:11pt; font-weight:600'> km/h</span>"
                 f"&nbsp;&nbsp;{icon_html('circle_rounded', 'safe', 9)}"
                 f"<span style='color:{C['muted']}'>&nbsp;đo từ vạch kẻ đường</span>")
@@ -312,8 +317,8 @@ class SpeedPanel(Card):
                             f"<span style='color:{C['danger']}'>&nbsp;{w}</span>" for w in warn)
         self.thr_label.setText(
             f"<span style='color:{C['muted']}; font-size:8.5pt; font-weight:700; letter-spacing:1.4px'>"
-            f"GIỮ TỐI THIỂU</span><br>"
-            f"<span style='font-size:24pt; font-weight:700'>{thr.safe_m:.0f}</span>"
+            f"GIỮ TỐI THIỂU</span>&nbsp;&nbsp;"
+            f"<span style='font-size:20pt; font-weight:700'>{thr.safe_m:.0f}</span>"
             f"<span style='color:{C['muted']}; font-size:11pt; font-weight:600'> m</span>"
             f"&nbsp;&nbsp;&nbsp;{icon_html('circle_rounded', 'danger', 9)}"
             f"<span style='color:{C['text']}'>&nbsp;Nguy hiểm dưới {thr.danger_m:.0f} m</span>{warn_html}")
@@ -356,7 +361,7 @@ class ConditionPanel(Card):
             set_icon(b, CONDITION_ICONS[key], "accent", 17)
             b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)   # chia đều bề rộng thẻ
             b.setMinimumWidth(60)
-            b.setMinimumHeight(34)
+            b.setMinimumHeight(30)
             b.setToolTip(f"Gửi cho Trợ lý AI: “{text}”")
             b.clicked.connect(lambda _=False, t=text: self.preset_requested.emit(t))
             grid.addWidget(b, i // 4, i % 4)

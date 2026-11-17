@@ -3,7 +3,7 @@
 import csv
 import html
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
@@ -23,12 +23,14 @@ class ChatPanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
-        self.source_label = muted()
-        lay.addWidget(self.source_label)
+        # Chế độ trợ lý: đặt ở góc phải thanh tab (MainWindow gắn vào), không chiếm một dòng của khung chat
+        self.source_label = QLabel()
+        self.source_label.setObjectName("tabCorner")
+        self.source_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         self.view = QTextBrowser()
         self.view.setOpenExternalLinks(False)
-        self.view.setMinimumHeight(60)
+        self.view.setMinimumHeight(40)
         lay.addWidget(self.view, 1)
 
         row = QHBoxLayout()
@@ -59,8 +61,9 @@ class ChatPanel(QWidget):
         self.send_btn.setEnabled(not busy)
         self.send_btn.setText("Đang trả lời…" if busy else "Gửi")
 
-    def set_source(self, text: str):
+    def set_source(self, text: str, tip: str = ""):
         self.source_label.setText(text)
+        self.source_label.setToolTip(tip or text)
 
     def add_message(self, role: str, text: str, meta: str = ""):
         text = html.escape(text).replace("\n", "<br>")

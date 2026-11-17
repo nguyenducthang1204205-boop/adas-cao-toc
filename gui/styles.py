@@ -73,7 +73,7 @@ QFrame#card[level="danger"] { border: 2px solid %(danger)s; }
 QLabel#cardTitle {
     color: %(muted)s; font-size: 8.5pt; font-weight: 700; letter-spacing: 1.4px;
 }
-QLabel#bigValue { font-size: 34pt; font-weight: 800; }
+QLabel#bigValue { font-size: 30pt; font-weight: 800; }
 QLabel#numeral { font-size: 26pt; font-weight: 700; }
 QLabel#unit { color: %(muted)s; font-size: 11pt; font-weight: 600; }
 QLabel#levelPill {
@@ -110,6 +110,18 @@ QFrame#step QLabel#stepNum {
 }
 QFrame#step QLabel#stepNum[done="true"] { background: %(safe)s; color: %(on_accent)s; }
 QFrame#playbar { background: %(surface)s; border-top: 1px solid %(border)s; }
+
+/* ---------- Căn chỉnh camera ---------- */
+QLabel#wizardTitle { font-size: 14pt; font-weight: 800; }
+QLabel#wizardStep {
+    padding: 6px 14px; border-radius: 13px; background: %(surface2)s; color: %(muted)s; font-weight: 700;
+}
+QLabel#wizardStep[state="current"] { background: %(accent_soft)s; color: %(accent)s; }
+QLabel#wizardStep[state="done"] { color: %(safe)s; }
+QFrame#calibBar { background: %(surface)s; border-bottom: 1px solid %(border)s; }
+QFrame#calibBar QLabel { background: transparent; }
+QFrame#calibBar[state="drift"] { background: #1e1708; border-bottom: 1px solid #5c4410; }
+QFrame#calibBar QPushButton { background: transparent; border: none; }
 QFrame#playbar QLabel { background: transparent; }
 
 /* ---------- Thành phần chung ---------- */
@@ -129,6 +141,7 @@ QGroupBox::title {
 }
 QGroupBox QLabel, QGroupBox QCheckBox { background: transparent; }
 QLabel#muted { color: %(muted)s; }
+QLabel#tabCorner { color: %(muted)s; font-size: 8.5pt; background: transparent; padding: 0 8px 2px 0; }
 QLabel#hint {
     color: %(muted)s; background: %(surface2)s; border-radius: 10px; padding: 8px 12px;
 }
