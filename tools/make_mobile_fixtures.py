@@ -7,6 +7,12 @@ Sinh dữ liệu chuẩn cho kiểm thử app Android (mobile/android/app/src/te
 - kalman_python.json: adas.distance.kalman trên kịch bản xe trước phanh 6 m/s² (phép đo có nhiễu cố định).
 - assistant_python.json: adas.assistant.offline_advice trên các câu mẫu (AssistantTest.kt).
 - tracker_frames.bin + tracker_python.json: adas.detection.tracking trên 8 khung tổng hợp 200x112 (xe trôi + to dần).
+- calib_python.json: adas.distance.camera_model (tư thế -> 4 điểm) + adas.distance.online_calib (tự hoàn thiện,
+  camera xê dịch, chỉ kiểm tra, chạy lại, thang khoảng cách theo GPS) trên chuỗi quan sát 2 vạch làn tổng hợp.
+- egospeed_frames.bin.gz + egospeed_python.json: adas.distance.ego_speed trên 24 khung liên tiếp của video demo
+  với 2 vạch thẳng - kiểm EgoSpeed.kt.
+- lane_frames.bin.gz + lane_python.json: 4 khung xám 640x360 của video demo (VIDEO_DEMO, nếu có) và điểm tụ do
+  bộ dò làn desktop (lane.py) đo được - kiểm bộ dò vạch gọn LaneLines.kt.
 - yolo_raw.bin + yolo_expected.json: đầu ra thô của mô hình fp16 app đang dùng trên ảnh test #7 và kết quả
   hậu xử lý tham chiếu (numpy). Cần venv TensorFlow (xem tools/export_mobile.py); bỏ qua nếu không có.
 Chạy lại khi đổi thuật toán Python hoặc mô hình.
@@ -218,6 +224,229 @@ def assistant_fixture():
     print(f"assistant: assistant_python.json ({len(cases)} câu)")
 
 
+VIDEO_DEMO = Path.home() / "Downloads" / "videoplayback.mp4"
+
+
+def _obs_json(o):
+    return None if o is None else {"left": np.asarray(o.left).tolist(), "right": np.asarray(o.right).tolist(),
+                                   "straight": bool(o.straight)}
+
+
+def calib_fixture():
+    """Mô hình camera theo tư thế + tự hoàn thiện căn chỉnh (CoreTest.calibrationMatchesPython)."""
+    import copy
+    from dataclasses import asdict
+    from adas.config import CalibrationConfig, _from_dict
+    from adas.distance.camera_model import PoseCamera, calib_from_pose, longitudinal_scale
+    from adas.distance.ipm import GroundPlaneMapper
+    from adas.distance.online_calib import LaneObservation, OnlineCalibrator, Y_FAR, Y_NEAR
+
+    W, H = 1280, 720
+    base = CalibrationConfig()
+    poses = []
+    for focal_w, height, bumper, vp, roll, measured in [(0.62, 1.25, 2.0, (0.5, 0.5), 0.0, False),
+                                                        (0.66, 1.55, 2.1, (0.53, 0.46), 1.5, True),
+                                                        (0.80, 2.3, 0.4, (0.47, 0.55), -2.0, False)]:
+        pose = copy.deepcopy(base.pose)
+        pose.focal_w, pose.height_m, pose.bumper_m, pose.roll_deg = focal_w, height, bumper, roll
+        pose.vp_x, pose.vp_y = vp
+        pose.height_measured, pose.focal_source = measured, "camera"
+        c = calib_from_pose(pose, (W, H), base)
+        cam = PoseCamera(c.pose, (W, H))
+        probe = [[0.0, 10.0], [-1.875, 25.0], [3.0, 60.0]]
+        poses.append({"pose": asdict(pose), "calib": asdict(c), "pitch_deg": cam.pitch_deg,
+                      "probe": probe, "image": [cam.ground_to_image(x, y).tolist() for x, y in probe]})
+
+    # Chuỗi quan sát: camera thật (truth) khác tư thế ban đầu; 15 lần/giây như Android; có khung không thấy vạch,
+    # đoạn cong (cột điểm tụ lệch); từ t = 12 s camera bị chúc xuống thêm 14 px (xê dịch)
+    truth = copy.deepcopy(base.pose)
+    truth.focal_w, truth.height_m, truth.bumper_m, truth.vp_x, truth.vp_y = 0.62, 1.30, 2.0, 0.51, 0.47
+    truth.focal_source = "camera"
+    rng = np.random.default_rng(5)
+
+    def observe(pose, t):
+        if rng.random() < 0.15:
+            return None
+        cam = PoseCamera(pose, (W, H))
+        curved = 4.0 <= t % 9.0 < 5.5
+        bend = 0.004 if curved else 0.0               # độ cong (1/m): đoạn cong đẩy dây cung sang ngang
+        lines = []
+        for x0 in (-1.875 + 0.1 * np.sin(t), 1.875 + 0.1 * np.sin(t)):
+            pts = [cam.ground_to_image(x0 + bend * y * y, y) + rng.normal(0, 0.6, 2) for y in (Y_NEAR, Y_FAR)]
+            lines.append(np.array(pts))
+        return LaneObservation(lines[0], lines[1], not curved)
+
+    shifted = copy.deepcopy(truth)
+    shifted.vp_y += 14 / H
+
+    def run(start_calib, samples_needed, seconds, drift_at=None, speed_fn=None, gps_fn=None):
+        cal = OnlineCalibrator((W, H), samples_needed)
+        calib = start_calib
+        mapper = GroundPlaneMapper(calib, (W, H))
+        steps = []
+        for i in range(int(seconds * 15)):
+            t = i / 15
+            obs = observe(truth if drift_at is None or t < drift_at else shifted, t)
+            speed = speed_fn(t, calib) if speed_fn else None
+            gps = gps_fn(t) if gps_fn else None
+            st = cal.update_obs(obs, mapper, calib, t, speed, gps)
+            step = {"t": t, "obs": _obs_json(obs), "speed": speed, "gps": gps, "state": st.state,
+                    "progress": st.progress, "message": st.message, "ok": st.ok, "new": None}
+            if st.new_calib is not None:
+                step["new"] = asdict(st.new_calib)
+                calib = st.new_calib
+                mapper = GroundPlaneMapper(calib, (W, H))
+                cal.calibration_changed(calib)
+            steps.append(step)
+        return steps
+
+    start = copy.deepcopy(truth)
+    start.vp_x, start.vp_y, start.height_m = 0.51 + 12 / W, 0.47 - 9 / H, 1.45
+    refine = run(calib_from_pose(start, (W, H), base), 60, 26.0, drift_at=12.0)
+    plain_src = calib_from_pose(truth, (W, H), base)
+    plain = CalibrationConfig(image_points=plain_src.image_points, rect_width_m=plain_src.rect_width_m,
+                              rect_length_m=plain_src.rect_length_m, near_distance_m=plain_src.near_distance_m)
+    check = run(plain, 60, 8.0)
+    # lần chạy sau với bản đã tự hoàn thiện, camera không đổi: chỉ báo kiểm tra, không đề xuất bản mới
+    refined = _from_dict(CalibrationConfig, next(s["new"] for s in refine if s["new"]))
+    rerun = run(refined, 60, 8.0)
+    assert not any(s["new"] for s in rerun), "chạy lại không được lưu bản trùng"
+
+    # Thang khoảng cách theo GPS: tiêu cự ban đầu sai 10 % (vd ảnh bị cắt để chống rung), tốc độ đo từ vạch kẻ tỷ
+    # lệ với thang của hiệu chỉnh đang dùng (nhiễu 2 %, đôi khi mất); GPS làm tròn, 1 lần/giây, trễ 1 s
+    truth_cal = calib_from_pose(truth, (W, H), base)
+    gps_start = copy.deepcopy(truth)
+    gps_start.focal_w, gps_start.height_m, gps_start.vp_y = truth.focal_w * 0.9, 1.25, truth.vp_y - 6 / H
+    gps_start = calib_from_pose(gps_start, (W, H), base)
+    pa, pb = GroundPlaneMapper(gps_start, (W, H)).ground_to_image(np.array([[0.0, 8.0], [0.0, 22.0]]))
+    rows = ((pa[1], pb[1]), pa[0])            # = hàng cố định bộ tự hoàn thiện chọn ở lần đo đầu
+    s_true = longitudinal_scale(truth_cal, (W, H), *rows)
+
+    def v_true(t):
+        return 80 + 4 * np.sin(t / 6)
+
+    def speed_fn(t, calib):
+        if rng.random() < 0.1:
+            return None
+        return float(round(v_true(t) * longitudinal_scale(calib, (W, H), *rows) / s_true * (1 + rng.normal(0, 0.02))))
+
+    def gps_fn(t):
+        return float(round(v_true(max(np.floor(t) - 1.0, 0.0))))
+
+    gps_steps = run(gps_start, 60, 40.0, speed_fn=speed_fn, gps_fn=gps_fn)
+    final = _from_dict(CalibrationConfig, [s["new"] for s in gps_steps if s["new"]][-1])
+    gps_err = longitudinal_scale(final, (W, H), *rows) / s_true - 1
+    assert any("GPS" in s["message"] for s in gps_steps if s["new"]) and abs(gps_err) < 0.015, gps_err
+    data = {"frame": [W, H], "poses": poses,
+            "scenarios": [{"name": "refine", "samples_needed": 60, "start": asdict(calib_from_pose(start, (W, H), base)),
+                           "steps": refine},
+                          {"name": "check", "samples_needed": 60, "start": asdict(plain), "steps": check},
+                          {"name": "rerun", "samples_needed": 60, "start": asdict(refined), "steps": rerun},
+                          {"name": "gps", "samples_needed": 60, "start": asdict(gps_start), "steps": gps_steps}]}
+    (FX / "calib_python.json").write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding="utf-8")
+    news = [s["t"] for s in refine if s["new"]]
+    print(f"calib: calib_python.json (tự hoàn thiện lúc t = {news}, kiểm tra: {check[-1]['message']}, "
+          f"chạy lại: {rerun[-1]['message']}, GPS: {[(round(s['t'], 1), s['message']) for s in gps_steps if s['new']]}"
+          f" -> thang lệch {gps_err * 100:+.2f} %)")
+
+
+def lane_fixture():
+    """4 khung xám của video demo + điểm tụ do bộ dò làn desktop đo (CoreTest.laneLinesFindDemoVanishingPoint)."""
+    import copy
+    import gzip
+    import cv2
+    from dataclasses import asdict
+    from adas.config import CalibrationConfig
+    from adas.distance.camera_model import calib_from_pose
+    from adas.distance.ipm import GroundPlaneMapper
+    from adas.distance.lane import EgoLaneDetector
+    from adas.distance.online_calib import _intersect, observation_from_lane
+
+    if not VIDEO_DEMO.exists():
+        print(f"Bỏ qua fixture làn: không thấy {VIDEO_DEMO}")
+        return
+    # Hiệu chỉnh ban đầu kiểu Android: điểm tụ gần đúng (cảm biến), tiêu cự đúng (Camera2), chiều cao theo loại xe
+    pose = copy.deepcopy(CalibrationConfig().pose)
+    pose.vp_x, pose.vp_y, pose.focal_w, pose.height_m, pose.focal_source = 326 / 640, 192 / 360, 0.655, 1.25, "camera"
+    calib = calib_from_pose(pose, (640, 360), CalibrationConfig())
+    det = EgoLaneDetector(GroundPlaneMapper(calib, (640, 360)))
+    mapper = det.mapper
+    cap = cv2.VideoCapture(str(VIDEO_DEMO))
+    want = {90, 450, 1020, 1350}
+    frames, rows = [], []
+    for i in range(max(want) + 1):
+        ok, fr = cap.read()
+        if not ok:
+            break
+        obs = observation_from_lane(det.update(fr, []), mapper)
+        if i in want and obs is not None:
+            frames.append(cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY))
+            rows.append({"frame": i, "vp": list(_intersect(obs.left, obs.right)), "straight": bool(obs.straight)})
+    cap.release()
+    (FX / "lane_frames.bin.gz").write_bytes(gzip.compress(np.stack(frames).astype(np.uint8).tobytes(), 9))
+    (FX / "lane_python.json").write_text(json.dumps({"size": [640, 360], "calib": asdict(calib), "frames": rows},
+                                                    ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"lane: lane_frames.bin.gz ({len(frames)} khung) + lane_python.json")
+
+
+def egospeed_fixture():
+    """
+    Tốc độ đo từ vạch kẻ (adas/distance/ego_speed.py) trên 24 khung liên tiếp ở 15 Hz của video demo, với 2 vạch
+    thẳng như LaneLines.kt đưa ra (CalibTest.egoSpeedMatchesPython). Ngoài dải mặt đường được đo thì xóa đen cho
+    tệp nhỏ.
+    """
+    import copy
+    import gzip
+    import cv2
+    from dataclasses import asdict
+    from adas.config import CalibrationConfig
+    from adas.distance.camera_model import calib_from_pose
+    from adas.distance.ego_speed import EgoSpeedEstimator
+    from adas.distance.ipm import GroundPlaneMapper
+    from adas.distance.lane import EgoLaneDetector, LaneEstimate
+    from adas.distance.online_calib import observation_from_lane
+
+    if not VIDEO_DEMO.exists():
+        print(f"Bỏ qua fixture tốc độ vạch kẻ: không thấy {VIDEO_DEMO}")
+        return
+    pose = copy.deepcopy(CalibrationConfig().pose)
+    pose.vp_x, pose.vp_y, pose.focal_w, pose.height_m, pose.focal_source = 326 / 640, 190 / 360, 0.655, 1.17, "camera"
+    calib = calib_from_pose(pose, (640, 360), CalibrationConfig())
+    mapper = GroundPlaneMapper(calib, (640, 360))
+    det = EgoLaneDetector(mapper)
+    est = EgoSpeedEstimator(mapper)
+    first, count = 420, 24
+    rows, cols = slice(195, 300), slice(150, 490)
+    cap = cv2.VideoCapture(str(VIDEO_DEMO))
+    frames, steps = [], []
+    for i in range(first + 2 * count):
+        ok, fr = cap.read()
+        if not ok:
+            break
+        obs = observation_from_lane(det.update(fr, []), mapper)
+        if i < first or (i - first) % 2:
+            continue
+        gray = np.zeros((360, 640), np.uint8)       # chỉ giữ dải mặt đường Y 5-26 m quanh làn xe chủ
+        gray[rows, cols] = cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY)[rows, cols]
+        lane = None
+        if obs is not None:      # 2 vạch thẳng trên mặt đường qua 2 điểm ảnh của mỗi vạch
+            coef = []
+            for line in (obs.left, obs.right):
+                g = mapper.image_to_ground(np.asarray(line, float))
+                c1 = (g[1, 0] - g[0, 0]) / (g[1, 1] - g[0, 1])
+                coef.append(np.array([g[0, 0] - c1 * g[0, 1], c1, 0.0]))
+            lane = LaneEstimate(coef[0], coef[1], True, True)
+        t = (i - first) / 30.0
+        shown = est.update(gray, lane, t)
+        frames.append(gray)
+        steps.append({"t": t, "obs": _obs_json(obs), "shown": shown, "value": est.value})
+    cap.release()
+    (FX / "egospeed_frames.bin.gz").write_bytes(gzip.compress(np.stack(frames).astype(np.uint8).tobytes(), 9))
+    (FX / "egospeed_python.json").write_text(json.dumps({"size": [640, 360], "calib": asdict(calib), "steps": steps},
+                                                        ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"egospeed: {len(frames)} khung, tốc độ {[s['shown'] for s in steps]}")
+
+
 def main():
     from export_mobile import DEFAULT_TF_PY
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -228,6 +457,9 @@ def main():
     kalman_fixture()
     tracker_fixture()
     assistant_fixture()
+    calib_fixture()
+    lane_fixture()
+    egospeed_fixture()
     if not Path(args.tf_python).exists():
         print(f"Bỏ qua fixture YOLO: không thấy {args.tf_python}")
         return

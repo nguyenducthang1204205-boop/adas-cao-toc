@@ -3,6 +3,7 @@ package vn.adas.caotoc.ui.drive
 import android.app.Application
 import android.os.SystemClock
 import android.util.Log
+import androidx.camera.core.Camera
 import androidx.camera.core.ImageProxy
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import vn.adas.caotoc.AdasApp
+import vn.adas.caotoc.core.CalibStatus
 import vn.adas.caotoc.core.CalibrationConfig
 import vn.adas.caotoc.core.FrameResult
 import vn.adas.caotoc.core.GrayImage
@@ -35,10 +37,14 @@ import vn.adas.caotoc.engine.EngineOutput
 import vn.adas.caotoc.engine.EngineStats
 import vn.adas.caotoc.engine.FrameEngine
 import vn.adas.caotoc.engine.FrameInput
+import vn.adas.caotoc.engine.Nv21Frame
 import vn.adas.caotoc.service.AlertPlayer
 import vn.adas.caotoc.service.DeviceInfo
 import vn.adas.caotoc.service.GpsSpeed
+import vn.adas.caotoc.service.LensFocal
 import vn.adas.caotoc.service.ThermalReading
+import vn.adas.caotoc.service.UsbFrame
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Một tin nhắn trong hội thoại với Trợ lý AI. [note]: ghi chú kỹ thuật (vd: đã chuyển sang tốc độ nhập tay). */
@@ -61,6 +67,8 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     val log = adas.violations
     val gps = GpsSpeed(app)
     val alerts = AlertPlayer(app)
+    /** Camera hành trình USB (màn hình Android ô tô); dùng khi Cài đặt chọn, hoặc "Tự động" và đang cắm. */
+    val usb = adas.usbCamera
 
     private val engineMutex = Mutex()
     @Volatile private var detector: YoloDetector? = null
@@ -85,6 +93,12 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     val perfNotice: StateFlow<PerfNotice?> = _perfNotice.asStateFlow()
     private val _chat = MutableStateFlow(listOf(ChatMessage(false, OfflineAssistant.GREETING)))
     val chat: StateFlow<List<ChatMessage>> = _chat.asStateFlow()
+    private val _calib = MutableStateFlow<CalibStatus?>(null)
+    /** Tự hoàn thiện căn chỉnh khi chạy: tiến độ, kết quả tự kiểm tra, camera xê dịch (null: tắt). */
+    val calib: StateFlow<CalibStatus?> = _calib.asStateFlow()
+    private val _lens = MutableStateFlow<LensFocal?>(null)
+    /** Tiêu cự ống kính đọc từ Camera2 khi camera mở (null: máy không khai báo / chưa mở). */
+    val lens: StateFlow<LensFocal?> = _lens.asStateFlow()
     private val _rates = MutableStateFlow(0.0 to 0.0) // (FPS kết quả, nhịp camera)
     val rates: StateFlow<Pair<Double, Double>> = _rates.asStateFlow()
     @Volatile var thermal = ThermalReading(-1, null)
@@ -98,6 +112,7 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     private var camHz = 0.0
     private var lastCamT = 0.0
     private var firstYoloT: Double? = null
+    @Volatile private var videoKmh: Double? = null // tốc độ đo từ vạch kẻ (dòng thông số kỹ thuật)
     private var selfTestDone = false
     private var noticeJob: Job? = null
 
@@ -123,6 +138,7 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     private fun engineConfig(s: AppSettings, calibration: CalibrationConfig = s.calibration) = EngineConfig(
         calibration = calibration, alert = s.alert, enabledClasses = s.enabledClasses, confidence = s.confidence,
         denseTracking = s.denseTracking, farDetect = s.farDetect, forcedLevel = s.forcedLevel, version = calibVersion,
+        autoCalib = s.autoCalib,
     )
 
     /** Mức khởi đầu: khóa tay > mức lần chạy trước > ước lượng từ lần đo suy luận lúc khởi động (+ ~10 ms tiền xử lý). */
@@ -172,16 +188,31 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Ảnh từ cảm biến cần xoay 180° khi cảm biến lắp ngược - hiếm gặp; cài đặt "Xoay ảnh 180°" để sửa tay. */
     fun onImage(img: ImageProxy) {
+        val s = store.value
+        val rot180 = (img.imageInfo.rotationDegrees == 180) != s.rotate180
+        process(img.width, img.height, s) { e -> ProxyFrame(img, rot180, e) }
+    }
+
+    /** Khung NV21 từ camera hành trình USB (luồng thu hình của thư viện UVC). */
+    fun onUsbFrame(f: UsbFrame) {
+        val s = store.value
+        process(f.width, f.height, s) { e -> Nv21Frame(f.buffer, f.width, f.height, s.rotate180, e::reusablePacket) }
+    }
+
+    private inline fun process(w: Int, h: Int, s: AppSettings, frame: (FrameEngine) -> FrameInput) {
         val t = now()
         val camDt = t - lastCamT
         lastCamT = t
         if (camDt > 0 && camDt < 2) camHz = if (camHz == 0.0) 1 / camDt else 0.9 * camHz + 0.1 / camDt
         val e = engine ?: return
-        val s = store.value
-        val rot180 = (img.imageInfo.rotationDegrees == 180) != s.rotate180
-        if (_imageSize.value != img.width to img.height) _imageSize.value = img.width to img.height
-        val out = e.process(ProxyFrame(img, rot180, e), t, speedKmh(s), s.policy)
+        if (_imageSize.value != w to h) _imageSize.value = w to h
+        val out = e.process(frame(e), t, speedKmh(s), s.policy, if (s.useGps) gps.speedKmh else null)
         onOutput(out, s)
+    }
+
+    /** Camera vừa mở (CameraPreview): đọc tiêu cự ống kính cho căn chỉnh. */
+    fun onCamera(camera: Camera) {
+        LensFocal.of(camera)?.let { _lens.value = it }
     }
 
     /** Khung camera chưa chép: ảnh xám đọc thẳng kênh Y; chỉ chép ba mặt phẳng khi gửi YOLO. */
@@ -197,7 +228,20 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onOutput(o: EngineOutput, s: AppSettings) {
+        videoKmh = o.videoKmh
         _stats.value = o.stats
+        val st = o.calib
+        if (st?.newCalib != null) {
+            // tự hoàn thiện xong: lưu như một lần căn chỉnh mới (luồng giao diện: đổi phiên bản cấu hình)
+            val c = st.newCalib
+            viewModelScope.launch(Dispatchers.Main) { saveCalibration(c) }
+        }
+        val shown = st?.copy(newCalib = null)
+        val prev = _calib.value
+        // tiến độ đổi theo từng mẫu: chỉ báo giao diện khi đổi trạng thái / thông báo hoặc mỗi 5 %
+        if (shown == null || prev == null || shown.state != prev.state || shown.message != prev.message ||
+            abs(shown.progress - prev.progress) >= 5
+        ) _calib.value = shown
         if (o.stats.yoloMs > 0 && firstYoloT == null) firstYoloT = o.t
         firstYoloT?.let { if (!selfTestDone && o.t - it >= 4) selfTest(o.stats, s) }
         val r = o.result ?: return
@@ -291,7 +335,11 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
         val backend = _backend.value ?: "…"
         if (st == null) return "Đang khởi động…\n$backend"
         val (fps, cam) = _rates.value
-        return techLine(st, fps, cam, backend, s.denseTracking, thermal.status)
+        // so tốc độ đo từ vạch kẻ với GPS: lệch nhiều = thang khoảng cách chưa đúng (app tự chỉnh khi chạy đều)
+        val speeds = videoKmh?.let { v ->
+            "\nTheo vạch kẻ ${v.roundToInt()} km/h" + (gps.speedKmh?.let { " · GPS ${it.roundToInt()} km/h" } ?: "")
+        } ?: ""
+        return techLine(st, fps, cam, backend, s.denseTracking, thermal.status) + speeds
     }
 
     override fun onCleared() {

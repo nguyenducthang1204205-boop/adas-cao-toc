@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SocialDistance
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -79,6 +80,8 @@ import vn.adas.caotoc.core.vnNum
 import vn.adas.caotoc.data.AppSettings
 import vn.adas.caotoc.data.SettingsStore
 import vn.adas.caotoc.service.AlertPlayer
+import vn.adas.caotoc.service.UsbCamState
+import vn.adas.caotoc.service.UsbCamera
 import vn.adas.caotoc.ui.theme.AppColors
 import vn.adas.caotoc.ui.theme.AppText
 import vn.adas.caotoc.ui.theme.Radii
@@ -86,13 +89,14 @@ import vn.adas.caotoc.ui.theme.Space
 import kotlin.math.roundToInt
 
 /**
- * Cài đặt: nhóm theo thẻ (cảnh báo, ngưỡng theo dải tốc độ, tốc độ, hiệu năng, nhận diện, hiển thị, an toàn),
+ * Cài đặt: nhóm theo thẻ (cảnh báo, ngưỡng theo dải tốc độ, camera, tốc độ, hiệu năng, nhận diện, hiển thị, an toàn),
  * hàng ≥ 64 dp. Nhóm "Ngưỡng cảnh báo" giống tab cùng tên trong Cài đặt của bản desktop (gui/dialogs/settings.py).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(store: SettingsStore, alerts: AlertPlayer, onBenchmark: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(store: SettingsStore, alerts: AlertPlayer, usb: UsbCamera, onBenchmark: () -> Unit, onBack: () -> Unit) {
     val s by store.settings.collectAsStateWithLifecycle()
+    val usbState by usb.state.collectAsStateWithLifecycle()
     fun set(f: (AppSettings) -> AppSettings) = store.update(f)
     val a = s.alert
     Column(Modifier.fillMaxSize().background(AppColors.surface)) {
@@ -125,6 +129,7 @@ fun SettingsScreen(store: SettingsStore, alerts: AlertPlayer, onBenchmark: () ->
                 }
             }
             item { Group(Icons.Outlined.SocialDistance, "Ngưỡng cảnh báo") { ThresholdRows(s, ::set) } }
+            item { Group(Icons.Outlined.Videocam, "Camera") { CameraSourceRow(s, usbState, ::set) } }
             item {
                 Group(Icons.Outlined.Speed, "Tốc độ xe") {
                     SwitchRow("Lấy tốc độ từ GPS", "Tắt, hoặc khi chưa bắt được GPS: dùng tốc độ nhập tay (nút − / + trên màn hình lái)",
@@ -154,6 +159,9 @@ fun SettingsScreen(store: SettingsStore, alerts: AlertPlayer, onBenchmark: () ->
                     }
                     SwitchRow("Xoay ảnh 180°", "Bật nếu khung xe lệch ngược so với hình (máy gắn ngược chiều)", s.rotate180,
                         { v -> set { it.copy(rotate180 = v) } })
+                    SwitchRow("Tự hoàn thiện căn chỉnh khi chạy",
+                        "Đo đường chân trời từ 2 vạch làn trong lúc lái và báo khi camera bị xê dịch", s.autoCalib,
+                        { v -> set { it.copy(autoCalib = v) } })
                 }
             }
             item {
@@ -225,6 +233,30 @@ private fun ThresholdRows(s: AppSettings, set: ((AppSettings) -> AppSettings) ->
 }
 
 /** Mức hiệu năng (tự động / khóa), thấy xa, đo hiệu năng. */
+/** Chọn nguồn hình: camera của máy (điện thoại) hoặc camera hành trình cắm USB (màn hình Android ô tô). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CameraSourceRow(s: AppSettings, usb: UsbCamState, set: ((AppSettings) -> AppSettings) -> Unit) {
+    val status = when {
+        usb.streaming -> "Đang dùng: ${usb.name} · ${usb.width}x${usb.height}"
+        usb.attached -> "Đang cắm: ${usb.name}"
+        else -> "Chưa cắm camera USB"
+    }
+    Column(Modifier.padding(Space.lg)) {
+        Text("Nguồn camera", style = AppText.bodyStrong)
+        Spacer(Modifier.height(2.dp))
+        Text("Tự động: dùng camera hành trình khi có camera USB cắm vào màn hình xe, không thì camera của máy. $status.",
+            style = AppText.caption)
+        Spacer(Modifier.height(Space.sm))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+            for ((key, label) in listOf("auto" to "Tự động", "phone" to "Camera của máy", "usb" to "Camera hành trình USB")) {
+                Chip(label, s.cameraSource == key) { set { it.copy(cameraSource = key) } }
+            }
+        }
+    }
+    Divider()
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PerfRows(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit, onBenchmark: () -> Unit) {
