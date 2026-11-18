@@ -127,9 +127,15 @@ class SettingsDialog(QDialog):
                                    "Chính xác khi camera đã được căn chỉnh đúng (nên dùng Tự động căn chỉnh).\n"
                                    "Khi chưa đo được (không thấy vạch đứt, ảnh tĩnh): dùng tốc độ chọn tay")
         self.auto_speed.setChecked(self.cfg.auto_speed)
+        self.auto_calib = QCheckBox("Tự hoàn thiện căn chỉnh camera khi chạy, báo khi camera bị xê dịch")
+        self.auto_calib.setToolTip("Đo đường chân trời từ 2 vạch làn trong lúc chạy (kiểu Tesla / openpilot).\n"
+                                   "Căn chỉnh theo chiều cao camera: tự chỉnh và lưu thành bản căn chỉnh mới.\n"
+                                   "Căn chỉnh chấm 4 điểm: chỉ kiểm tra (bề rộng làn đo được), không sửa")
+        self.auto_calib.setChecked(self.cfg.auto_calib)
         f.addRow(self.only_lane)
         f.addRow(self.auto_lane)
         f.addRow(self.auto_speed)
+        f.addRow(self.auto_calib)
         return w
 
     def _threshold_tab(self) -> QWidget:
@@ -442,6 +448,7 @@ class SettingsDialog(QDialog):
         c.alert.only_ego_lane = self.only_lane.isChecked()
         c.alert.auto_lane = self.auto_lane.isChecked()
         c.auto_speed = self.auto_speed.isChecked()
+        c.auto_calib = self.auto_calib.isChecked()
         c.alert.escalate_seconds = self.escalate.value()
         c.alert.hold_seconds = self.hold.value()
         c.realtime_playback = self.realtime.isChecked()
