@@ -144,6 +144,73 @@ class CalibTest {
         assertTrue("phải đo được tốc độ ở phần lớn các khung", measured >= steps.length() / 2)
     }
 
+    /**
+     * Như smoke_test.test_speed: video tổng hợp có vạch đứt 3 m (chu kỳ 12 m) trôi đúng 80 km/h, vạch liền bên phải,
+     * thêm vết sáng ĐỨNG YÊN trên vạch đứt (giọt mưa, bụi bám kính) và đo lại từ đầu giữa chừng (như khi đổi hiệu
+     * chỉnh). Trước khi trừ nền theo thời gian, độ dịch 0 thắng và số đo kẹt ở 0 km/h mãi mãi.
+     */
+    @Test
+    fun egoSpeedIgnoresStaticSpots() {
+        val w = 1280; val h = 720; val fps = 30.0; val kmh = 80.0
+        val mapper = GroundPlaneMapper(CalibrationConfig(), w.toDouble(), h.toDouble())
+        val xl = -1.875; val xr = 1.875; val half = 0.08
+        val spots = listOf(8.0, 14.0, 21.0).map { mapper.groundToImage(xl, it) }
+            .map { Vec2(it.x.toInt().toDouble(), it.y.toInt().toDouble()) } // như (int(u), int(v)) của cv2.circle
+        // Chỉ vẽ chi tiết các pixel gần 2 vạch (EgoSpeed chỉ lấy mẫu ±0,25 m quanh vạch); 4x4 điểm con mỗi pixel
+        // thay cho khử răng cưa của cv2.fillConvexPoly / cv2.circle.
+        val sub = 4
+        val top = (mapper.horizonY ?: 0.0).toInt() + 2
+        val idx = ArrayList<Int>()
+        val gx = ArrayList<DoubleArray>(); val gy = ArrayList<DoubleArray>()
+        val spotCov = ArrayList<Double>()
+        for (v in top until h) for (u in 0 until w) {
+            val c = mapper.imageToGround(u + 0.5, v + 0.5) ?: continue
+            if (minOf(abs(c.x - xl), abs(c.x - xr)) > 0.6) continue
+            val xs = DoubleArray(sub * sub); val ysG = DoubleArray(sub * sub)
+            var inSpot = 0
+            for (a in 0 until sub) for (b in 0 until sub) {
+                val pu = u + (b + 0.5) / sub; val pv = v + (a + 0.5) / sub
+                val g = mapper.imageToGround(pu, pv)
+                xs[a * sub + b] = g?.x ?: Double.NaN; ysG[a * sub + b] = g?.y ?: Double.NaN
+                if (spots.any { (pu - it.x) * (pu - it.x) + (pv - it.y) * (pv - it.y) <= 16.0 }) inSpot++
+            }
+            idx.add(v * w + u); gx.add(xs); gy.add(ysG); spotCov.add(inSpot.toDouble() / (sub * sub))
+        }
+        val rng = java.util.Random(1)
+        val data = FloatArray(w * h)
+        fun frame(travel: Double): GrayImage {
+            for (i in 0 until top * w) data[i] = 176f
+            for (i in top * w until w * h) data[i] = 95f
+            for (k in idx.indices) {
+                val xs = gx[k]; val ysG = gy[k]
+                var on = 0
+                for (j in xs.indices) {
+                    val x = xs[j]; val y = ysG[j]
+                    if (x.isNaN() || y < 0) continue
+                    val dashed = abs(x - xl) <= half && ((y + travel) % 12.0) < 3.0
+                    val solid = abs(x - xr) <= half && y <= 80.0
+                    if (dashed || solid) on++
+                }
+                val line = 95.0 + on.toDouble() / xs.size * (235.0 - 95.0)
+                val value = line * (1 - spotCov[k]) + 235.0 * spotCov[k] + rng.nextGaussian() * 4.0
+                data[idx[k]] = value.coerceIn(0.0, 255.0).toFloat()
+            }
+            return GrayImage(w, h, data)
+        }
+        fun line(x: Double) = mapper.groundToImage(x, 5.0) to mapper.groundToImage(x, 30.0)
+        val obs = LaneObservation(line(xl), line(xr), true)
+        var est = EgoSpeed(mapper)
+        var shown: Double? = null
+        for (i in 0 until 150) {
+            val t = i / fps
+            if (i == 45) est = EgoSpeed(mapper)
+            shown = est.update(frame(kmh / 3.6 * t), 1.0, obs, t)
+        }
+        // vết che một phần vạch nên lệch vài %; trước khi sửa: kẹt 0 km/h
+        assertNotNull("vết đứng yên trên kính: không đo được", shown)
+        assertTrue("vết đứng yên trên kính: muốn $kmh, được $shown", abs(shown!! - kmh) / kmh < 0.08)
+    }
+
     /** Bộ dò vạch gọn (Android) phải tìm được điểm tụ gần như bộ dò làn đầy đủ của desktop trên video thật. */
     @Test
     fun laneLinesFindDemoVanishingPoint() {

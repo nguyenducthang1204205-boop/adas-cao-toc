@@ -14,13 +14,20 @@ import kotlin.math.exp
  *
  * Mỗi vạch: độ sáng dọc vạch theo mét (Y 5-26 m, quét ngang ±0,25 m lấy max - trung vị), chỉ giữ vạch đứt; so
  * với khung cách 0,08-0,4 s bằng tương quan chuẩn hóa -> quãng đường xe đi -> km/h, trung vị 1 s, làm mượt.
+ *
+ * Thành phần ĐỨNG YÊN trong ảnh (giọt mưa, bụi bám kính) cho đỉnh tương quan ở độ dịch 0 và kéo số đo về 0 km/h:
+ * khi đã có >= 1,5 s lịch sử thì so hồ sơ sau khi trừ nền theo thời gian (phân vị 30 % trong 3 s gần nhất), giống
+ * bản desktop.
  */
 class EgoSpeed(private val mapper: GroundPlaneMapper) {
     private val n = ceil((Y_MAX - Y_MIN) / DY).toInt()
     private val ys = DoubleArray(n) { Y_MIN + it * DY }
     private val lat = DoubleArray(N_LAT) { -0.25 + it * (0.5 / (N_LAT - 1)) }
 
-    private val history = ArrayDeque<Pair<Double, Map<String, DoubleArray>>>()
+    /** (t, {bên: hồ sơ gốc}, {bên: hồ sơ đã bỏ thành phần đứng yên}). */
+    private val history = ArrayDeque<Triple<Double, Map<String, DoubleArray>, Map<String, DoubleArray>>>()
+    /** Bên -> (t, hồ sơ gốc) trong STATIC_WINDOW_S gần nhất, tối đa 1 hồ sơ mỗi STATIC_STEP_S. */
+    private val recent = LinkedHashMap<String, ArrayDeque<Pair<Double, DoubleArray>>>()
     private val samples = ArrayDeque<Pair<Double, Double>>()
     /** Tốc độ đã làm mượt (km/h), chưa làm tròn. */
     var value: Double? = null
@@ -32,6 +39,7 @@ class EgoSpeed(private val mapper: GroundPlaneMapper) {
 
     fun reset() {
         history.clear()
+        recent.clear()
         samples.clear()
         value = null
         shown = null
@@ -44,22 +52,27 @@ class EgoSpeed(private val mapper: GroundPlaneMapper) {
      */
     fun update(gray: GrayImage, scale: Double, obs: LaneObservation?, t: Double): Double? {
         if (history.isNotEmpty() && t < history.last().first) reset() // nguồn mới / tua lại
-        val profiles = if (obs != null) profiles(gray, scale, obs) else emptyMap()
-        var ref: Pair<Double, Map<String, DoubleArray>>? = null
+        val raw = if (obs != null) profiles(gray, scale, obs) else emptyMap()
+        val moving = removeStatic(raw, t)
+        var ref: Triple<Double, Map<String, DoubleArray>, Map<String, DoubleArray>>? = null
         for (i in history.indices.reversed()) {
             val gap = t - history[i].first
             if (gap >= REF_GAP_MIN_S && gap <= REF_GAP_MAX_S) { ref = history[i]; break }
         }
-        history.addLast(t to profiles)
+        history.addLast(Triple(t, raw, moving))
         if (history.size > HISTORY) history.removeFirst()
 
-        if (ref != null && profiles.isNotEmpty()) {
-            val (t0, p0) = ref
+        if (ref != null && raw.isNotEmpty()) {
+            val (t0, raw0, moving0) = ref
             val dt = t - t0
             var best: Pair<Double, Double>? = null
-            for ((side, p) in profiles) {
-                val pa = p0[side] ?: continue
-                val (s, c) = shift(pa, p, dt)
+            for ((side, p) in raw) {
+                val m = moving[side]; val m0 = moving0[side]
+                val (pa, pb) = when {
+                    m != null && m0 != null -> m0 to m // đủ lịch sử: so phần chuyển động cùng mặt đường
+                    else -> (raw0[side] ?: continue) to p
+                }
+                val (s, c) = shift(pa, pb, dt)
                 if (c >= MIN_CORR && (best == null || c > best.second)) best = s to c
             }
             if (best != null) {
@@ -87,6 +100,26 @@ class EgoSpeed(private val mapper: GroundPlaneMapper) {
             else -> s
         }
         return shown
+    }
+
+    /** Trừ nền theo thời gian (phân vị STATIC_PCT) của từng hồ sơ: chỉ giữ phần chuyển động cùng mặt đường. */
+    private fun removeStatic(profiles: Map<String, DoubleArray>, t: Double): Map<String, DoubleArray> {
+        val iter = recent.values.iterator()
+        while (iter.hasNext()) {
+            val q = iter.next()
+            while (q.isNotEmpty() && t - q.first().first > STATIC_WINDOW_S) q.removeFirst()
+            if (q.isEmpty()) iter.remove()
+        }
+        val out = LinkedHashMap<String, DoubleArray>()
+        for ((side, p) in profiles) {
+            val q = recent.getOrPut(side) { ArrayDeque() }
+            if (q.isEmpty() || t - q.last().first >= STATIC_STEP_S) q.addLast(t to p)
+            if (q.last().first - q.first().first >= STATIC_READY_S) {
+                val bg = columnPercentile(q.map { it.second }, STATIC_PCT)
+                out[side] = DoubleArray(p.size) { p[it] - bg[it] }
+            }
+        }
+        return out
     }
 
     /** Độ sáng (vạch - mặt đường) dọc mỗi vạch làn, chỉ giữ vạch đứt; NaN = ngoài ảnh. */
@@ -139,7 +172,9 @@ class EgoSpeed(private val mapper: GroundPlaneMapper) {
     private fun shift(pa: DoubleArray, pb: DoubleArray, dt: Double): Pair<Double, Double> {
         var lo = 0.0
         var hi = V_MAX_KMH / 3.6 * dt
-        value?.let { v -> // bám quanh tốc độ đã đo để tránh nhảy sang vạch đứt kế tiếp
+        // bám quanh tốc độ đã đo (tránh nhảy sang vạch đứt kế tiếp); gần 0 thì cửa sổ 0,6-1,4 lần co về [0; 0,3 m]
+        // và không bao giờ thoát ra được -> dưới UNLOCK_KMH tìm lại trên cả dải
+        value?.takeIf { it >= UNLOCK_KMH }?.let { v ->
             val pred = v / 3.6 * dt
             lo = maxOf(0.0, 0.6 * pred - 0.3); hi = minOf(hi, 1.4 * pred + 0.3)
         }
@@ -191,6 +226,29 @@ class EgoSpeed(private val mapper: GroundPlaneMapper) {
         const val SMOOTH_TAU_S = 1.0
         const val DISPLAY_STEP = 1.0
         const val STALE_S = 2.0
+        const val STATIC_WINDOW_S = 3.0     // cửa sổ tính nền đứng yên (giọt mưa, bụi bám kính)
+        const val STATIC_STEP_S = 0.1       // lưu tối đa 1 hồ sơ mỗi 0,1 s để tính nền
+        const val STATIC_PCT = 30.0         // phân vị làm nền (trung vị để lọt vạch đứt dài)
+        const val STATIC_READY_S = 1.5      // cần ít nhất chừng này giây lịch sử mới dùng hồ sơ đã trừ nền
+        const val UNLOCK_KMH = 5.0          // tốc độ đã đo dưới mức này: tìm trên cả dải, không bám quanh số cũ
         private const val HISTORY = 20
+
+        /**
+         * Phân vị theo cột bỏ qua NaN, giống np.nanpercentile(method="lower") của _column_percentile: phần tử thứ
+         * floor(pct/100·(số giá trị hữu hạn − 1)) sau khi sắp xếp; NaN nếu cột không có giá trị nào (ngoài ảnh).
+         */
+        internal fun columnPercentile(rows: List<DoubleArray>, pct: Double): DoubleArray {
+            val n = rows[0].size
+            val buf = DoubleArray(rows.size)
+            return DoubleArray(n) { j ->
+                var cnt = 0
+                for (r in rows) { val x = r[j]; if (x.isFinite()) buf[cnt++] = x }
+                if (cnt == 0) Double.NaN
+                else {
+                    java.util.Arrays.sort(buf, 0, cnt)
+                    buf[maxOf(Math.floor(pct / 100.0 * (cnt - 1)).toInt(), 0)]
+                }
+            }
+        }
     }
 }
