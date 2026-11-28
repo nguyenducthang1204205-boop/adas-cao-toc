@@ -43,6 +43,9 @@ class _Track:
 class DistanceEstimator:
     MIN_CLOSING_MPS = 0.5     # Dưới mức này coi như không tiếp cận (TTC = None)
     TRACK_TIMEOUT_S = 2.0
+    EDGE_PX = 3               # khung bao cách mép ảnh không quá chừng này = bị cắt
+    EGO_MARGIN_M = 0.4        # = EgoLaneDetector.EGO_MARGIN_M: cho phép đè vạch khi chuyển làn
+    CURVE_K = 1 / (2 * 300)   # = EgoLaneDetector.MAX_CURV: tim làn lệch tối đa K·Y² ở khoảng cách Y
 
     def __init__(self, mapper: GroundPlaneMapper, calib: CalibrationConfig):
         self.mapper = mapper
@@ -63,11 +66,15 @@ class DistanceEstimator:
 
         ground_px = np.array([d.ground_point for d in detections])
         ground_m = self.mapper.image_to_ground(ground_px)
+        lateral_fix = self._truncated_centres(detections)
+        # Làn dò được không chứa trục xe chủ = đang bám nhầm làn bên: không dùng để xét "trong làn"
+        if lane is not None and not lane.holds_ego(self.EGO_MARGIN_M):
+            lane = None
 
         states = []
-        for det, (gx, gy) in zip(detections, ground_m):
+        for det, (gx, gy), fix in zip(detections, ground_m, lateral_fix):
             if not np.isnan(gy):
-                distance, lateral, method = float(gy), float(gx), "IPM"
+                distance, lateral, method = float(gy), float(gx if fix is None else fix), "IPM"
             else:
                 # Điểm chạm đất ở trên chân trời hoặc ngoài tầm đo -> xe ở rất xa.
                 # Không để ước lượng dự phòng cho ra số nhỏ hơn tầm đo (sẽ đảo thứ tự
@@ -80,7 +87,10 @@ class DistanceEstimator:
                                                    measured=det.source != "coast")
             ttc = distance / closing if (closing is not None and closing > self.MIN_CLOSING_MPS) else None
             if lane is not None:
-                in_lane = lane.contains(lateral, distance)
+                # Làn dò được có thể rộng bất thường (4,6-7 m khi một vạch suy ra sai): xe cùng làn không thể lệch
+                # khỏi trục xe chủ quá nửa làn + 0,5 m, cộng phần đường cong (bán kính >= 300 m) ở xa.
+                cap = self.calib.lane_half_width_m + 0.5 + self.CURVE_K * distance * distance
+                in_lane = lane.contains(lateral, distance) and abs(lateral) <= cap
             else:
                 in_lane = abs(lateral) <= self.calib.lane_half_width_m
 
@@ -99,6 +109,29 @@ class DistanceEstimator:
         return states
 
     # ------------------------------------------------------------------
+
+    def _truncated_centres(self, detections: List[Detection]) -> List[Optional[float]]:
+        """
+        Khung bao bị mép trái/phải ảnh cắt (xe đi sát ngang): trung điểm cạnh dưới lệch vào trong, xe làn bên trông
+        như ở trong làn. Lấy góc dưới phía trong (cạnh thật của xe) rồi lùi ra ngoài nửa bề rộng xe theo loại.
+        Trả về độ lệch ngang tâm xe (m) hoặc None nếu khung không bị cắt.
+        """
+        w = self.mapper.frame_w
+        out: List[Optional[float]] = []
+        for det in detections:
+            x1, _, x2, y2 = det.bbox
+            left_cut, right_cut = x1 <= self.EDGE_PX, x2 >= w - 1 - self.EDGE_PX
+            if left_cut == right_cut:          # không bị cắt, hoặc to tràn cả hai mép
+                out.append(None)
+                continue
+            inner = x2 if left_cut else x1
+            gx, gy = self.mapper.image_to_ground(np.array([[inner, y2]], dtype=np.float64))[0]
+            if np.isnan(gy):
+                out.append(None)
+                continue
+            half = REAL_WIDTHS_M.get(det.class_name, 1.8) / 2
+            out.append(float(gx - half if left_cut else gx + half))
+        return out
 
     def _pinhole(self, det: Detection):
         """Ước lượng theo kích thước thật của xe (trung bình nhân theo chiều cao và chiều rộng)."""

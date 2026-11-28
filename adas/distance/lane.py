@@ -53,8 +53,18 @@ class LaneEstimate:
         """Độ lệch của xe chủ so với tim làn (dương = xe lệch sang phải)."""
         return float(-(self.x_left(0.0) + self.x_right(0.0)) / 2)
 
+    FIT_Y_MIN = 4.0            # đa thức chỉ được khớp từ đây trở ra (= EgoLaneDetector.Y_MIN_M)
+
     def contains(self, lateral_m: float, distance_m: float) -> bool:
-        return bool(self.x_left(distance_m) <= lateral_m <= self.x_right(distance_m))
+        # Gần hơn đoạn đã khớp: không ngoại suy đa thức (cong bậc 2 làm làn phình 5-7 m ở 2 m trước đầu xe,
+        # xe làn bên đi sát ngang bị tính vào làn), dùng mép làn tại FIT_Y_MIN.
+        y = max(float(distance_m), self.FIT_Y_MIN)
+        return bool(self.x_left(y) <= lateral_m <= self.x_right(y))
+
+    def holds_ego(self, margin_m: float) -> bool:
+        """Trục xe chủ (X = 0) nằm trong làn, cho phép đè vạch margin_m (đang chuyển làn)."""
+        y = self.FIT_Y_MIN
+        return bool(self.x_left(y) - margin_m <= 0.0 <= self.x_right(y) + margin_m)
 
 
 class EgoLaneDetector:

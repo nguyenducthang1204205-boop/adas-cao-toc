@@ -80,6 +80,37 @@ def test_lane(cfg: AppConfig):
     blank = np.full((h, w, 3), 95, np.uint8)
     det = EgoLaneDetector(mapper)
     assert all(det.update(blank) is None for _ in range(5)), "Đường không có vạch -> dùng hành lang cố định"
+    test_in_lane(cfg)
+
+
+def test_in_lane(cfg: AppConfig):
+    """Xe làn bên đi sát ngang (khung bị mép ảnh cắt), làn dò được quá rộng hoặc bám nhầm làn bên: không tính vào làn."""
+    from adas.detection.detector import Detection
+    from adas.distance.estimator import DistanceEstimator
+    from adas.distance.lane import LaneEstimate
+
+    w, h = 1280, 720
+    mapper = GroundPlaneMapper(cfg.calibration, (w, h))
+
+    def car(y, lat, width=1.8, height_px=None):
+        (u1, v), (u2, _) = mapper.ground_to_image(np.array([[lat - width / 2, y], [lat + width / 2, y]]))
+        u1, u2 = max(u1, 0.0), min(u2, w - 1.0)                 # mép ảnh cắt khung bao
+        return Detection(bbox=np.array([u1, v - (height_px or (u2 - u1) * 0.8), u2, v]), confidence=0.9,
+                         class_name="car", track_id=None)
+
+    def in_lane(det, lane):
+        return DistanceEstimator(mapper, cfg.calibration).estimate([det], 0.0, lane)[0].in_ego_lane
+
+    wide = LaneEstimate(np.array([-1.8, 0.0, 0.0]), np.array([5.4, 0.0, 0.0]), True, False)   # vạch phải suy ra sai
+    side = car(2.5, 3.6)                                        # xe làn bên phải, đuôi xe ngang đầu xe chủ
+    assert side.bbox[2] >= w - 1.5, "khung phải chạm mép ảnh"
+    assert not in_lane(side, wide), "xe làn bên đi sát ngang bị tính vào làn"
+    assert in_lane(car(10.0, 0.3), wide) and in_lane(car(3.0, 0.8), wide), "xe phía trước thật phải ở trong làn"
+    right_lane = LaneEstimate(np.array([0.6, 0.0, 0.0]), np.array([4.3, 0.0, 0.0]), True, True)  # bám nhầm làn phải
+    assert not in_lane(car(12.0, 2.5), right_lane) and in_lane(car(12.0, 0.3), right_lane)
+    good = LaneEstimate(np.array([-1.85, 0.0, 0.0]), np.array([1.9, 0.0, 0.0]), True, True)
+    assert in_lane(car(20.0, -0.5), good) and not in_lane(car(20.0, -3.7), good)
+    print("[OK] Xét trong làn: xe làn bên đi sát ngang / làn quá rộng / bám nhầm làn bên đều không bị tính vào làn")
 
 
 def test_speed(cfg: AppConfig):
