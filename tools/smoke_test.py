@@ -117,6 +117,22 @@ def test_speed(cfg: AppConfig):
             est = sp.update(img, lane.update(img), t)
         assert est is not None and abs(est - v) / v < 0.03, (v, est)
         print(f"[OK] Tốc độ từ vạch đứt: thật {v:.0f} km/h -> đo được {est:.1f} km/h")
+    # Vết sáng ĐỨNG YÊN trên vạch đứt (giọt mưa, bụi bám kính) + đo lại từ đầu giữa chừng (như khi đổi căn chỉnh):
+    # trước đây độ dịch 0 thắng, số đo kẹt ở 0 km/h mãi mãi.
+    spots = mapper.ground_to_image(np.array([[-1.875, y] for y in (8.0, 14.0, 21.0)]))
+    v = 80.0
+    lane, sp = EgoLaneDetector(mapper), EgoSpeedEstimator(mapper)
+    for i in range(150):
+        t = i / fps
+        img = frame(v / 3.6 * t)
+        for (u, vv) in spots:
+            cv2.circle(img, (int(u), int(vv)), 4, (235, 235, 235), -1, cv2.LINE_AA)
+        if i == 45:
+            sp = EgoSpeedEstimator(mapper)
+        est = sp.update(img, lane.update(img), t)
+    # vết che một phần vạch nên lệch vài % (≈ -5 %); trước khi sửa: không đo được / kẹt 0 km/h
+    assert est is not None and abs(est - v) / v < 0.08, ("vết đứng yên trên kính", est)
+    print(f"[OK] Tốc độ khi có vết đứng yên bám kính, đo lại giữa chừng: thật {v:.0f} km/h -> đo được {est:.1f} km/h")
     lane, sp = EgoLaneDetector(mapper), EgoSpeedEstimator(mapper)
     still = frame(0.0)
     for i in range(20):
