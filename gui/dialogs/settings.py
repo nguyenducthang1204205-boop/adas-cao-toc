@@ -145,7 +145,7 @@ class SettingsDialog(QDialog):
         lay = QVBoxLayout(w)
         lay.addWidget(self._note(
             "Đặt khoảng cách CẢNH BÁO cho từng dải tốc độ khi đường khô ráo. Từ 60 km/h, mỗi dải không được "
-            "thấp hơn mức tối thiểu của Bộ GTVT (Thông tư 31/2019/TT-BGTVT); chỉ được đặt xa hơn."))
+            "thấp hơn mức tối thiểu của Bộ GTVT (Thông tư 38/2024/TT-BGTVT); chỉ được đặt xa hơn."))
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         for col, text in enumerate(("Dải tốc độ", "Cảnh báo khi xe trước gần hơn", "Tối thiểu theo luật",

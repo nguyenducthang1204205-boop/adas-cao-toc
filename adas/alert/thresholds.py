@@ -1,7 +1,7 @@
 """
 Ngưỡng khoảng cách an toàn theo tốc độ và điều kiện đường.
 
-1. Mặt đường khô ráo - theo quy định của Bộ GTVT (Thông tư 31/2019/TT-BGTVT, Điều 11):
+1. Mặt đường khô ráo - theo quy định của Bộ GTVT (Thông tư 38/2024/TT-BGTVT, Điều 11; thay Thông tư 31/2019):
        V = 60 km/h            -> tối thiểu  35 m
        60 < V <= 80 km/h      -> tối thiểu  55 m
        80 < V <= 100 km/h     -> tối thiểu  70 m

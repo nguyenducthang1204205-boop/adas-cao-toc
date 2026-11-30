@@ -203,7 +203,7 @@ private fun ThresholdRows(s: AppSettings, set: ((AppSettings) -> AppSettings) ->
         }, style = AppText.caption.copy(fontSize = 12.sp))
     }
     Text("Khoảng cách CẢNH BÁO cho từng dải tốc độ khi đường khô ráo. Từ 60 km/h, mỗi dải không được thấp hơn " +
-        "mức tối thiểu của Bộ GTVT (Thông tư 31/2019/TT-BGTVT); chỉ được đặt xa hơn.",
+        "mức tối thiểu của Bộ GTVT (Thông tư 38/2024/TT-BGTVT); chỉ được đặt xa hơn.",
         style = AppText.caption, modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.md, bottom = Space.sm))
     StepperRow("Dưới 60 km/h", "Tài xế tự chủ động · giữ quãng đường xe đi trong số giây này", { applied(50.0) },
         "${vnNum(s.timeGapS)} giây", "thời gian giữ khoảng cách dưới 60 km/h",

@@ -9,7 +9,7 @@ import kotlin.math.sqrt
 /**
  * Ngưỡng khoảng cách an toàn theo tốc độ và điều kiện đường (port của adas/alert/thresholds.py).
  *
- * Khô ráo, theo Thông tư 31/2019/TT-BGTVT Điều 11: 60 -> 35 m; (60, 80] -> 55 m; (80, 100] -> 70 m;
+ * Khô ráo, theo Thông tư 38/2024/TT-BGTVT Điều 11: 60 -> 35 m; (60, 80] -> 55 m; (80, 100] -> 70 m;
  * (100, 120] -> 100 m. V < 60 km/h: ước tính quy tắc 2 giây. Người dùng đặt ngưỡng riêng cho từng dải
  * ([SafetyPolicy.bandGapsM], [SafetyPolicy.timeGapS]), không bao giờ thấp hơn luật. Điều kiện bất lợi nhân
  * hệ số một lần.
