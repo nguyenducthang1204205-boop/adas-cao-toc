@@ -32,6 +32,10 @@ data class AssistantResult(
     val conditionKey: String?,
     val modifierKeys: List<String>,
     val visibilityM: Double,
+    /** Luật từ khóa nhận ra gì: "condition" | "speed" (chỉ nêu tốc độ) | "law" | "help" | "none" (cho [KnowledgeBase]). */
+    val matched: String = "",
+    /** Phần câu trả lời về ngưỡng ở tốc độ hiện tại (để ghép với tri thức). */
+    val basis: String = "",
 ) {
     val changed: Boolean get() = conditionKey != null
 }
@@ -166,12 +170,13 @@ object OfflineAssistant {
         p = clampPolicy(p)
         val thr = computeThresholds(v, p)
         val parts = ArrayList<String>()
+        var matched = if (changed) "condition" else "speed"
         if (!changed && speed == null) {
             // Không nhận ra tình huống: trả lời câu hỏi quy định / hướng dẫn cách dùng
             parts += when {
-                LAW_RE.matcher(text).find() -> LAW_TEXT
-                HELP_RE.matcher(text).find() -> HELP_TEXT
-                else -> "Tôi chưa nhận ra tình huống trong câu này nên giữ nguyên ngưỡng. $HELP_TEXT"
+                LAW_RE.matcher(text).find() -> LAW_TEXT.also { matched = "law" }
+                HELP_RE.matcher(text).find() -> HELP_TEXT.also { matched = "help" }
+                else -> "Tôi chưa nhận ra tình huống trong câu này nên giữ nguyên ngưỡng. $HELP_TEXT".also { matched = "none" }
             }
         }
         if (changed) {
@@ -184,6 +189,7 @@ object OfflineAssistant {
                 cond.advice
             }
         }
+        val headN = parts.size // các phần sau đây = ngưỡng ở tốc độ hiện tại (basis)
         val legal = thr.legalM
         if (legal != null) {
             val band = thr.bandM!!
@@ -198,6 +204,7 @@ object OfflineAssistant {
         thr.recommendedSpeedKmh?.let {
             parts += "Với tầm nhìn khoảng ${p.visibilityM.r()} m, không nên chạy quá ${it.r()} km/h để kịp dừng xe."
         }
-        return AssistantResult(parts.joinToString(" "), p, speed, key, if (changed) mods else emptyList(), p.visibilityM)
+        return AssistantResult(parts.joinToString(" "), p, speed, key, if (changed) mods else emptyList(), p.visibilityM,
+            matched, parts.subList(headN, parts.size).joinToString(" "))
     }
 }

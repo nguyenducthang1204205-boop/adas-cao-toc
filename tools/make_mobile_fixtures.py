@@ -6,6 +6,8 @@ Sinh dữ liệu chuẩn cho kiểm thử app Android (mobile/android/app/src/te
 - ipm_python.json: adas.distance.ipm (H, tiêu cự, chân trời, ảnh <-> mặt đường) + adas.alert.thresholds (ngưỡng).
 - kalman_python.json: adas.distance.kalman trên kịch bản xe trước phanh 6 m/s² (phép đo có nhiễu cố định).
 - assistant_python.json: adas.assistant.offline_advice trên các câu mẫu (AssistantTest.kt).
+- rag_python.json: adas.assistant.rag (token, BM25, độ phủ, câu trả lời ghép) trên các câu hỏi đánh giá + câu mẫu
+  (KnowledgeTest.kt); đồng thời chép assets/kb/tri_thuc_an_toan.json sang assets của app Android.
 - tracker_frames.bin + tracker_python.json: adas.detection.tracking trên 8 khung tổng hợp 200x112 (xe trôi + to dần).
 - calib_python.json: adas.distance.camera_model (tư thế -> 4 điểm) + adas.distance.online_calib (tự hoàn thiện,
   camera xê dịch, chỉ kiểm tra, chạy lại, thang khoảng cách theo GPS) trên chuỗi quan sát 2 vạch làn tổng hợp.
@@ -447,19 +449,66 @@ def egospeed_fixture():
     print(f"egospeed: {len(frames)} khung, tốc độ {[s['shown'] for s in steps]}")
 
 
+def rag_fixture():
+    """adas.assistant.rag: KnowledgeTest.kt phải tách từ, chấm điểm và ghép câu trả lời giống hệt."""
+    import shutil
+    import unicodedata
+
+    from adas.assistant import offline_advice
+    from adas.assistant.rag import KnowledgeBase, compose_reply
+    from adas.config import SafetyPolicy
+    from adas.paths import KB_PATH
+
+    kb_dst = ANDROID / "main" / "assets" / "kb" / KB_PATH.name
+    kb_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(KB_PATH, kb_dst)
+
+    questions = []
+    for name in ("bo_cau_hoi_phat_trien.json", "bo_cau_hoi_kiem_tra.json"):
+        f = ROOT / "tools" / "danh_gia_rag" / name
+        if f.exists():
+            questions += [q["q"] for q in json.loads(f.read_text(encoding="utf-8"))["cau_hoi"]]
+    questions += ASSISTANT_MESSAGES + ["TTC là gì?", "TTC LÀ GÌ", "giá ½ lít xăng", "x² + 1", "",
+                                       unicodedata.normalize("NFD", "vì sao trời mưa phải giãn khoảng cách")]
+    kb = KnowledgeBase.load(KB_PATH)
+    ablation = {"unigram": KnowledgeBase.load(KB_PATH, bigrams=False, marked=False),
+                "bigram": KnowledgeBase.load(KB_PATH, bigrams=True, marked=False)}
+    cases = []
+    for q in questions:
+        toks, keys = kb.analyze(q)
+        hits = kb.search(q, k=3)
+        case = {"q": q, "tokens": toks, "keys": keys,
+                "hits": [{"id": h.chunk.id, "score": h.score, "coverage": h.coverage} for h in hits],
+                "ablation": {k: [h.chunk.id for h in v.search(q, k=3)] for k, v in ablation.items()},
+                "replies": []}
+        for speed in (50.0, 100.0):
+            r = offline_advice(q, SafetyPolicy(), speed)
+            reply, sources = compose_reply(q, r, hits)
+            case["replies"].append({"speed": speed, "matched": r.matched, "basis": r.basis,
+                                    "reply": reply, "sources": sources})
+        cases.append(case)
+    (FX / "rag_python.json").write_text(json.dumps({"cases": cases}, ensure_ascii=False, indent=0), encoding="utf-8")
+    print(f"rag: rag_python.json ({len(cases)} câu), chép {KB_PATH.name} sang assets Android")
+
+
+FIXTURES = {"ipm": "ipm_fixture", "kalman": "kalman_fixture", "tracker": "tracker_fixture",
+            "assistant": "assistant_fixture", "rag": "rag_fixture", "calib": "calib_fixture",
+            "lane": "lane_fixture", "egospeed": "egospeed_fixture"}
+
+
 def main():
     from export_mobile import DEFAULT_TF_PY
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tf-python", default=str(DEFAULT_TF_PY))
+    ap.add_argument("--only", nargs="+", choices=sorted(FIXTURES) + ["yolo"],
+                    help="chỉ sinh các fixture này (mặc định: tất cả)")
     args = ap.parse_args()
     FX.mkdir(parents=True, exist_ok=True)
-    ipm_fixture()
-    kalman_fixture()
-    tracker_fixture()
-    assistant_fixture()
-    calib_fixture()
-    lane_fixture()
-    egospeed_fixture()
+    for key, fn in FIXTURES.items():
+        if not args.only or key in args.only:
+            globals()[fn]()
+    if args.only and "yolo" not in args.only:
+        return
     if not Path(args.tf_python).exists():
         print(f"Bỏ qua fixture YOLO: không thấy {args.tf_python}")
         return

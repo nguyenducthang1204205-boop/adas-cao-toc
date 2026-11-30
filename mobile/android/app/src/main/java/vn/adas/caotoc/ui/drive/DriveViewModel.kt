@@ -23,6 +23,7 @@ import vn.adas.caotoc.core.CalibStatus
 import vn.adas.caotoc.core.CalibrationConfig
 import vn.adas.caotoc.core.FrameResult
 import vn.adas.caotoc.core.GrayImage
+import vn.adas.caotoc.core.KnowledgeBase
 import vn.adas.caotoc.core.OfflineAssistant
 import vn.adas.caotoc.core.PerfLevel
 import vn.adas.caotoc.core.PerfThresholds
@@ -307,10 +308,19 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
         it.copy(modifierKeys = if (key in it.modifierKeys) it.modifierKeys - key else it.modifierKeys + key)
     }
 
-    /** Hỏi trợ lý offline rồi áp dụng kết quả vào cài đặt (giống MainWindow._on_assistant_result). */
+    /** Cơ sở tri thức của trợ lý (assets/kb), nạp một lần; lỗi -> null, trợ lý vẫn chạy bằng luật từ khóa. */
+    private val knowledge: KnowledgeBase? by lazy {
+        runCatching {
+            getApplication<Application>().assets.open("kb/tri_thuc_an_toan.json")
+                .bufferedReader(Charsets.UTF_8).use { KnowledgeBase.fromJson(it.readText()) }
+        }.onFailure { Log.w("DriveViewModel", "Không nạp được cơ sở tri thức", it) }.getOrNull()
+    }
+
+    /** Hỏi trợ lý offline (luật từ khóa + tra cứu tri thức) rồi áp dụng kết quả vào cài đặt (giống MainWindow._on_assistant). */
     fun ask(text: String) {
         val s = store.value
         val r = OfflineAssistant.advise(text, s.policy, speedKmh(s))
+        val (reply, sources) = KnowledgeBase.composeReply(text, r, knowledge?.search(text) ?: emptyList())
         var note: String? = null
         var next = s
         if (r.changed) next = next.withCondition(r.conditionKey!!, r.modifierKeys, r.visibilityM)
@@ -323,7 +333,8 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         store.update { next }
-        _chat.update { it + ChatMessage(true, text) + ChatMessage(false, r.reply, note) }
+        val notes = listOfNotNull(note, if (sources.isEmpty()) null else "Nguồn: " + sources.joinToString("; "))
+        _chat.update { it + ChatMessage(true, text) + ChatMessage(false, reply, notes.joinToString("\n").ifEmpty { null }) }
     }
 
     fun saveCalibration(c: CalibrationConfig) {
