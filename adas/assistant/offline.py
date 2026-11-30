@@ -127,13 +127,17 @@ def offline_advice(message: str, policy: SafetyPolicy, speed_kmh: float) -> Assi
     p = clamp_policy(p)
     thr = compute_thresholds(v, p)
     parts = []
+    matched = "condition" if changed else "speed"
     if not changed and speed is None:
         # Không nhận ra tình huống nào: trả lời câu hỏi quy định / hướng dẫn cách dùng
         if _LAW_RE.search(text):
+            matched = "law"
             parts.append(LAW_TEXT)
         elif _HELP_RE.search(text):
+            matched = "help"
             parts.append(HELP_TEXT)
         else:
+            matched = "none"
             parts.append("Tôi chưa nhận ra tình huống trong câu này nên giữ nguyên ngưỡng. " + HELP_TEXT)
     if changed:
         cond = ROAD_CONDITIONS[_current_condition_key(p)]
@@ -143,6 +147,7 @@ def offline_advice(message: str, policy: SafetyPolicy, speed_kmh: float) -> Assi
                          f"×{vn_num(p.weather_factor)} so với bảng. {cond.advice}")
         else:
             parts.append(cond.advice)
+    head_n = len(parts)   # các phần sau đây = ngưỡng ở tốc độ hiện tại (basis)
     if thr.legal_m is not None:
         own = f", ngưỡng bạn đặt cho dải này {_r(thr.band_m)} m" if thr.band_m > thr.legal_m else ""
         parts.append(f"Ở {_r(v)} km/h, quy định (đường khô) tối thiểu {_r(thr.legal_m)} m{own}; "
@@ -155,4 +160,5 @@ def offline_advice(message: str, policy: SafetyPolicy, speed_kmh: float) -> Assi
     if thr.recommended_speed_kmh is not None:
         parts.append(f"Với tầm nhìn khoảng {_r(p.visibility_m)} m, không nên chạy quá "
                      f"{_r(thr.recommended_speed_kmh)} km/h để kịp dừng xe.")
-    return AssistantResult(reply=" ".join(parts), policy=p, speed_kmh=speed, source="Offline")
+    return AssistantResult(reply=" ".join(parts), policy=p, speed_kmh=speed, source="Offline",
+                           matched=matched, basis=" ".join(parts[head_n:]))

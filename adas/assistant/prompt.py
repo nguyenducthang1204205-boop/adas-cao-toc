@@ -38,6 +38,7 @@ Quy tắc trả lời:
 - speed_kmh: tốc độ nếu tài xế có nêu, nếu không thì -1.
 - use_legal_table luôn là true.
 - Nếu tài xế chỉ hỏi thông tin, không đổi điều kiện: giữ nguyên tham số hiện tại.
+- Câu hỏi kiến thức (quy định, cách tính, cách dùng phần mềm, kỹ năng lái): trả lời dựa trên mục [Tri thức tham khảo] nếu có, ghi id các đoạn đã dùng vào sources. Không có đoạn phù hợp thì nói rõ là không chắc, không bịa số liệu hay điều luật. Không dùng đoạn nào thì sources là [].
 - Không bao giờ đề xuất tham số làm giảm an toàn so với quy định/điều kiện thực tế chỉ vì tài xế muốn ít bị cảnh báo."""
 
 RESPONSE_SCHEMA = {
@@ -55,9 +56,10 @@ RESPONSE_SCHEMA = {
         "road_mu": {"type": "number"},
         "visibility_m": {"type": "number"},
         "speed_kmh": {"type": "number"},
+        "sources": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["reply", "condition", "time_gap_s", "weather_factor", "danger_ratio",
                  "min_distance_m", "ttc_warning_s", "ttc_danger_s", "use_legal_table",
-                 "road_mu", "visibility_m", "speed_kmh"],
+                 "road_mu", "visibility_m", "speed_kmh", "sources"],
     "additionalProperties": False,
 }

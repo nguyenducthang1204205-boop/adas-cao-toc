@@ -21,3 +21,4 @@ CONFIG_PATH = APP_DIR / "config" / "settings.json"     # chỉ để nhập cấ
 ASSETS_DIR = APP_DIR / "assets"
 FONT_DIR = ASSETS_DIR / "fonts"
 UI_ASSETS_DIR = ASSETS_DIR / "ui"
+KB_PATH = ASSETS_DIR / "kb" / "tri_thuc_an_toan.json"   # cơ sở tri thức của Trợ lý An toàn (RAG)

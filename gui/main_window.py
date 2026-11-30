@@ -740,7 +740,11 @@ class MainWindow(QMainWindow):
             return
         r: AssistantResult = result
         meta = f"Claude · {self.cfg.assistant.model}" if r.source == "Claude" else "Tư vấn offline"
+        if r.sources:
+            meta += " · tra cứu tri thức"
         self.chat.add_message("assistant", r.reply, meta)
+        if r.sources:
+            self.chat.add_message("system", "Nguồn: " + "; ".join(r.sources))
         if r.note:
             self.chat.add_message("system", r.note)
 

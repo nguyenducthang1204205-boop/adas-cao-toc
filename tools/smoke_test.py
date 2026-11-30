@@ -1,7 +1,7 @@
 """
 Kiểm tra nhanh toàn bộ pipeline (không cần giao diện):
   - Kiểm tra IPM: điểm hiệu chỉnh phải ánh xạ đúng về tọa độ mét
-  - Kiểm tra ngưỡng theo tốc độ và bộ tư vấn offline
+  - Kiểm tra ngưỡng theo tốc độ, bộ tư vấn offline và tra cứu tri thức (RAG)
   - Chạy YOLOv11 + khoảng cách trên vài ảnh test, lưu ảnh kết quả vào outputs/smoke/
 
     python tools/smoke_test.py [thư_mục_ảnh]
@@ -295,6 +295,48 @@ def test_thresholds():
     r3 = offline_advice("đường khô ráo trở lại", r2.policy, 80)
     assert r3.policy.weather_factor == 1.0 and r3.policy.visibility_m == 0
     print(f"[OK] Offline AI: {r3.reply}")
+
+
+def test_rag():
+    """Tra cứu tri thức: câu hỏi kiến thức ra đúng đoạn + nguồn, câu ngoài phạm vi bị bỏ qua, luật từ khóa
+    (offline_advice) giữ nguyên câu trả lời như fixture của app mobile."""
+    from adas.assistant import SafetyAssistant
+    from adas.assistant.rag import KnowledgeBase
+    from adas.config import AssistantConfig
+    from adas.paths import KB_PATH
+
+    kb = KnowledgeBase.load(KB_PATH)
+    ids = [c.id for c in kb.chunks]
+    assert len(ids) == len(set(ids)), "id đoạn tri thức bị trùng"
+    for q, want in [("vì sao trời mưa phải giãn khoảng cách", "qd_thoi_tiet_xau"), ("TTC là gì", "vl_ttc"),
+                    ("lam sao can chinh camera", "app_can_chinh"), ("sương mù nên bật đèn gì", "dk_suong_mu")]:
+        top = kb.search(q)[0]
+        assert top.chunk.id == want and top.relevant, (q, top)
+    for q in ("nấu phở thế nào", "giá xăng hôm nay", "ai vô địch world cup"):
+        hits = kb.search(q)
+        assert not (hits and hits[0].relevant), (q, hits[:1])
+
+    a = SafetyAssistant(AssistantConfig(use_cloud=False))
+    r = a.ask("TTC là gì", SafetyPolicy(), 100.0)
+    assert r.reply.startswith("TTC (Time To Collision)") and r.sources, r
+    r = a.ask("trời mưa to", SafetyPolicy(), 100.0)
+    assert r.policy.weather_factor == 2.0 and "Thông tư 38/2024" in r.sources[0], r
+    r = a.ask("nấu phở thế nào", SafetyPolicy(), 100.0)
+    assert r.reply.startswith("Tôi chưa nhận ra") and not r.sources, r
+
+    # offline_advice không đổi: so với fixture mà app Android kiểm (AssistantTest)
+    fx = ROOT / "mobile" / "android" / "app" / "src" / "test" / "resources" / "fixtures" / "assistant_python.json"
+    if fx.exists():
+        data = json.loads(fx.read_text(encoding="utf-8"))
+        from dataclasses import fields
+        bases = {k: SafetyPolicy(**{f.name: v[f.name] for f in fields(SafetyPolicy) if f.name in v})
+                 for k, v in data["bases"].items()}
+        bad = [c["message"] for c in data["cases"]
+               if offline_advice(c["message"], bases[c["base"]], c["speed"]).reply != c["reply"]]
+        assert not bad, bad[:3]
+        print(f"[OK] Tra cứu tri thức: {len(ids)} đoạn; offline_advice khớp {len(data['cases'])} câu fixture")
+    else:
+        print(f"[OK] Tra cứu tri thức: {len(ids)} đoạn")
 
 
 def test_alert():
@@ -637,6 +679,7 @@ if __name__ == "__main__":
     test_tracker()
     test_thresholds()
     test_alert()
+    test_rag()
     test_camera_matrix()
     test_camera_model()
     test_auto_init()

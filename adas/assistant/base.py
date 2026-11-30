@@ -1,7 +1,7 @@
 """Kiểu dữ liệu chung của trợ lý: kết quả trả lời và giới hạn an toàn cho tham số."""
 
-from dataclasses import dataclass, replace
-from typing import Optional
+from dataclasses import dataclass, field, replace
+from typing import List, Optional
 
 from adas.config import SafetyPolicy
 
@@ -25,6 +25,10 @@ class AssistantResult:
     speed_kmh: Optional[float]
     source: str                   # "Claude" | "Offline"
     note: str = ""                # Ghi chú kỹ thuật (vd: lý do chuyển sang offline)
+    # Luật từ khóa nhận ra gì: "condition" (đổi điều kiện) | "speed" (chỉ nêu tốc độ) | "law" | "help" | "none"
+    matched: str = ""
+    basis: str = ""               # Phần câu trả lời về ngưỡng ở tốc độ hiện tại (để RAG ghép lại)
+    sources: List[str] = field(default_factory=list)   # Nguồn tri thức đã dùng ("tiêu đề (nguồn)")
 
 
 def clamp_policy(p: SafetyPolicy) -> SafetyPolicy:

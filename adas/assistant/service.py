@@ -1,4 +1,7 @@
-"""SafetyAssistant: gọi Claude (structured output) khi bật, tự quay về tư vấn offline khi lỗi."""
+"""
+SafetyAssistant: tư vấn offline (luật từ khóa + tra cứu tri thức) mặc định; gọi Claude (structured
+output, có ngữ cảnh tri thức tìm được) khi bật, tự quay về offline khi lỗi.
+"""
 
 import json
 from dataclasses import asdict
@@ -8,17 +11,41 @@ from adas.alert.thresholds import compute_thresholds
 from adas.assistant.base import AssistantResult, clamp_policy
 from adas.assistant.offline import offline_advice
 from adas.assistant.prompt import FALLBACK_MODELS, RESPONSE_SCHEMA, SYSTEM_PROMPT
+from adas.assistant.rag import Hit, KnowledgeBase, compose_reply
 from adas.config import AssistantConfig, SafetyPolicy
+from adas.paths import KB_PATH
 
 
 class SafetyAssistant:
     MAX_HISTORY_TURNS = 8
 
-    def __init__(self, cfg: AssistantConfig, api_key: Optional[str] = None):
+    def __init__(self, cfg: AssistantConfig, api_key: Optional[str] = None, kb_path=KB_PATH):
         self.cfg = cfg
         self.api_key = api_key
         self.history: List[dict] = []
         self._client = None
+        self._kb_path = kb_path
+        self._kb: Optional[KnowledgeBase] = None
+        self._kb_error = ""
+
+    @property
+    def knowledge(self) -> Optional[KnowledgeBase]:
+        """Cơ sở tri thức, nạp một lần; thiếu file/lỗi -> None (trợ lý vẫn chạy bằng luật từ khóa)."""
+        if self._kb is None and not self._kb_error:
+            try:
+                self._kb = KnowledgeBase.load(self._kb_path)
+            except Exception as e:  # thiếu file, JSON hỏng...
+                self._kb_error = str(e)
+        return self._kb
+
+    def _search(self, message: str) -> List[Hit]:
+        kb = self.knowledge
+        return kb.search(message, k=3) if kb is not None else []
+
+    def _offline(self, message: str, policy: SafetyPolicy, speed_kmh: float, hits: List[Hit]) -> AssistantResult:
+        result = offline_advice(message, policy, speed_kmh)
+        result.reply, result.sources = compose_reply(message, result, hits)
+        return result
 
     def set_api_key(self, key: Optional[str]) -> None:
         self.api_key = key or None
@@ -31,14 +58,15 @@ class SafetyAssistant:
 
     def ask(self, message: str, policy: SafetyPolicy, speed_kmh: float,
             scene: str = "") -> AssistantResult:
+        hits = self._search(message)
         if self.cfg.use_cloud:
             try:
-                return self._ask_claude(message, policy, speed_kmh, scene)
+                return self._ask_claude(message, policy, speed_kmh, scene, hits)
             except Exception as e:  # mạng, API key, SDK... -> dùng offline
-                result = offline_advice(message, policy, speed_kmh)
+                result = self._offline(message, policy, speed_kmh, hits)
                 result.note = f"Không gọi được Claude ({_short_error(e)}) - dùng tư vấn offline."
                 return result
-        return offline_advice(message, policy, speed_kmh)
+        return self._offline(message, policy, speed_kmh, hits)
 
     def _get_client(self):
         if self._client is None:
@@ -48,7 +76,7 @@ class SafetyAssistant:
         return self._client
 
     def _ask_claude(self, message: str, policy: SafetyPolicy, speed_kmh: float,
-                    scene: str) -> AssistantResult:
+                    scene: str, hits: List[Hit]) -> AssistantResult:
         client = self._get_client()
         thr = compute_thresholds(speed_kmh, policy)
         context = (
@@ -60,7 +88,9 @@ class SafetyAssistant:
             + (f"Ngưỡng người dùng đặt cho dải tốc độ này (khô ráo): {thr.band_m:.0f} m\n"
                if thr.band_m is not None else "")
             + f"Ngưỡng hiện tại: cảnh báo < {thr.safe_m:.1f} m, nguy hiểm < {thr.danger_m:.1f} m\n"
-            f"{scene}\n\n[Tài xế]\n{message}"
+            f"{scene}\n\n"
+            + _knowledge_block(hits)
+            + f"[Tài xế]\n{message}"
         )
         messages = self.history + [{"role": "user", "content": context}]
         model = self.cfg.model
@@ -110,8 +140,25 @@ class SafetyAssistant:
         self.history += [{"role": "user", "content": context},
                          {"role": "assistant", "content": text}]
         self.history = self.history[-2 * self.MAX_HISTORY_TURNS:]
+        kb = self.knowledge
+        sources = []
+        for sid in data.get("sources", []):
+            chunk = kb.by_id(sid) if kb is not None else None
+            if chunk is not None and chunk.citation not in sources:
+                sources.append(chunk.citation)
         return AssistantResult(reply=data["reply"].strip(), policy=new_policy,
-                               speed_kmh=speed, source="Claude")
+                               speed_kmh=speed, source="Claude", sources=sources)
+
+
+def _knowledge_block(hits: List[Hit]) -> str:
+    """Các đoạn tri thức tìm được cho câu hỏi, đưa vào ngữ cảnh của Claude (có id để dẫn nguồn)."""
+    if not hits:
+        return ""
+    lines = ["[Tri thức tham khảo]"]
+    for h in hits:
+        c = h.chunk
+        lines.append(f"- id: {c.id} | {c.title} | nguồn: {c.source}\n  {c.text}")
+    return "\n".join(lines) + "\n\n"
 
 
 def _short_error(e: Exception) -> str:

@@ -1,0 +1,311 @@
+{
+  "phien_ban": 1,
+  "mo_ta": "Cơ sở tri thức của Trợ lý An toàn (RAG offline). File gốc duy nhất: assets/kb/tri_thuc_an_toan.json; tools/make_mobile_fixtures.py chép sang app Android. Số liệu vật lý lấy từ adas/alert/thresholds.py (ROAD_CONDITIONS, MODIFIERS). Đoạn quy định đã đối chiếu với văn bản gốc ngày 01/12/2026.",
+  "stopwords": ["a", "à", "ạ", "ah", "ơi", "nhé", "nhe", "nha", "thì", "là", "và", "của", "có", "không", "cho", "các", "những", "một", "được", "này", "đó", "kia", "với", "khi", "nào", "gì", "sao", "thế", "vậy", "bị", "rồi", "đã", "đang", "sẽ", "cần", "phải", "nên", "tôi", "mình", "bạn", "em", "anh", "chị", "ta", "hãy", "giúp", "xin", "hỏi", "biết", "ra", "vào", "lại", "nữa", "cũng", "thôi", "đi", "để", "mà", "nếu", "như", "ở", "trên", "dưới", "trong", "từ", "về", "theo", "bao", "nhiêu", "lắm", "quá", "rất"],
+  "chunks": [
+    {
+      "id": "qd_bang_khoang_cach",
+      "nhom": "Quy định",
+      "tieu_de": "Khoảng cách an toàn tối thiểu theo tốc độ (đường khô ráo)",
+      "noi_dung": "Khi mặt đường khô ráo, không có sương mù, không trơn trượt, đường bằng phẳng, thẳng và tầm nhìn tốt, khoảng cách an toàn tối thiểu với xe chạy liền trước là: ở 60 km/h giữ 35 m; trên 60 đến 80 km/h giữ 55 m; trên 80 đến 100 km/h giữ 70 m; trên 100 đến 120 km/h giữ 100 m. Phần mềm dùng bảng này làm mức sàn: ngưỡng cảnh báo không bao giờ thấp hơn.",
+      "nguon": "Thông tư 38/2024/TT-BGTVT, Điều 11 khoản 2 điểm a (Bảng 3)",
+      "tu_khoa": "luật quy định bảng khoảng cách tối thiểu bao nhiêu mét 35 55 70 100 giữ cách xe trước"
+    },
+    {
+      "id": "qd_duoi_60",
+      "nhom": "Quy định",
+      "tieu_de": "Tốc độ dưới 60 km/h",
+      "noi_dung": "Khi chạy dưới 60 km/h, quy định không nêu con số cụ thể: người lái phải chủ động giữ khoảng cách an toàn phù hợp với xe chạy liền trước, tùy mật độ phương tiện và tình hình giao thông thực tế. Phần mềm ước tính khoảng cách này bằng quy tắc thời gian giãn cách (mặc định 2 giây).",
+      "nguon": "Thông tư 38/2024/TT-BGTVT, Điều 11 khoản 2 điểm a",
+      "tu_khoa": "chạy chậm dưới 60 km/h 40 50 tắc đường đông xe khoảng cách trong phố đô thị nội thành 30 50 km/h"
+    },
+    {
+      "id": "qd_thoi_tiet_xau",
+      "nhom": "Quy định",
+      "tieu_de": "Trời mưa, sương mù, đường trơn: phải giữ khoảng cách lớn hơn",
+      "noi_dung": "Trong điều kiện trời mưa, có sương mù, mặt đường trơn trượt, đường quanh co, đèo dốc hoặc tầm nhìn hạn chế, người lái phải giữ khoảng cách an toàn lớn hơn trị số ghi trên biển báo hoặc lớn hơn bảng khoảng cách khi đường khô. Quy định không nêu hệ số cụ thể, nên phần mềm ước tính hệ số nhân theo vật lý phanh (độ bám mặt đường).",
+      "nguon": "Thông tư 38/2024/TT-BGTVT, Điều 11 khoản 2 điểm b",
+      "tu_khoa": "mưa sương mù trơn trượt thời tiết xấu giãn khoảng cách lớn hơn tại sao vì sao luật yêu cầu bắt buộc"
+    },
+    {
+      "id": "qd_bien_cu_ly",
+      "nhom": "Quy định",
+      "tieu_de": "Biển báo cự ly tối thiểu giữa hai xe",
+      "noi_dung": "Người lái phải giữ khoảng cách an toàn với xe chạy liền trước cùng làn hoặc cùng phần đường. Ở nơi có biển \"Cự ly tối thiểu giữa hai xe\", khoảng cách phải không nhỏ hơn trị số ghi trên biển. Phần mềm chưa đọc biển báo, nên khi gặp biển này bạn có thể nâng ngưỡng theo dải tốc độ trong Cài đặt.",
+      "nguon": "Thông tư 38/2024/TT-BGTVT, Điều 11 khoản 1",
+      "tu_khoa": "biển báo cự ly tối thiểu hai xe biển số cùng làn"
+    },
+    {
+      "id": "qd_toc_do_cao_toc",
+      "nhom": "Quy định",
+      "tieu_de": "Tốc độ tối đa và tối thiểu trên đường cao tốc",
+      "noi_dung": "Tốc độ khai thác tối đa cho phép trên đường cao tốc là 120 km/h, tối thiểu là 60 km/h; mỗi tuyến còn có biển báo tốc độ riêng theo phương án tổ chức giao thông và người lái phải theo biển. Khi bạn chạy quá 120 km/h, phần mềm nhắc vượt tốc độ tối đa và ngoại suy ngưỡng khoảng cách để vẫn an toàn.",
+      "nguon": "Thông tư 38/2024/TT-BGTVT, Điều 9",
+      "tu_khoa": "tốc độ tối đa tối thiểu cao tốc 120 60 km/h chạy nhanh vượt tốc biển tốc độ"
+    },
+    {
+      "id": "qd_hieu_luc",
+      "nhom": "Quy định",
+      "tieu_de": "Văn bản quy định đang áp dụng",
+      "noi_dung": "Tốc độ và khoảng cách an toàn của xe cơ giới được quy định trong Thông tư 38/2024/TT-BGTVT, có hiệu lực từ 01/01/2025 và thay thế Thông tư 31/2019/TT-BGTVT. Thông tư 09/2025/TT-BXD chỉ đổi tên cơ quan quản lý (Bộ Giao thông vận tải thành Bộ Xây dựng), không đổi các mức khoảng cách. Văn bản gốc là Luật Trật tự, an toàn giao thông đường bộ 2024.",
+      "nguon": "Thông tư 38/2024/TT-BGTVT, Điều 12; Thông tư 09/2025/TT-BXD",
+      "tu_khoa": "văn bản thông tư nào luật nào hiệu lực căn cứ pháp lý 31/2019 38/2024"
+    },
+    {
+      "id": "qd_luat_36",
+      "nhom": "Quy định",
+      "tieu_de": "Luật: tốc độ phải phù hợp điều kiện đường và thời tiết",
+      "noi_dung": "Luật Trật tự, an toàn giao thông đường bộ 2024 (Luật số 36/2024/QH15, hiệu lực 01/01/2025) yêu cầu người lái chấp hành quy định về tốc độ và khoảng cách an toàn tối thiểu với xe phía trước, điều chỉnh tốc độ phù hợp với điều kiện đường, mật độ giao thông và thời tiết, và phải giảm tốc độ khi trời mưa, gió, sương mù, khói, bụi hoặc mặt đường trơn trượt, lầy lội.",
+      "nguon": "Luật số 36/2024/QH15, Điều 12",
+      "tu_khoa": "luật trật tự an toàn giao thông đường bộ 2024 giảm tốc độ phù hợp thời tiết"
+    },
+    {
+      "id": "vl_quang_duong_dung",
+      "nhom": "Vật lý phanh",
+      "tieu_de": "Quãng đường dừng xe: phản xạ cộng phanh",
+      "noi_dung": "Quãng đường dừng xe gồm quãng đường đi trong thời gian phản xạ (phần mềm lấy 1,5 giây) cộng quãng phanh v^2/(2·hệ số bám·g). Ở 100 km/h trên đường khô (hệ số bám 0,7) xe cần khoảng 98 m để dừng hẳn; đường ướt khoảng 120 m; mưa to đọng nước khoảng 154 m; đường trơn dầu, bùn khoảng 199 m. Ở 80 km/h đường khô cần khoảng 69 m.",
+      "nguon": "Công thức động học phanh; số liệu tính bằng adas/alert/thresholds.py",
+      "tu_khoa": "quãng đường dừng phanh bao xa dừng kịp phanh gấp công thức"
+    },
+    {
+      "id": "vl_phan_xa",
+      "nhom": "Vật lý phanh",
+      "tieu_de": "Thời gian phản xạ của tài xế",
+      "noi_dung": "Từ lúc thấy nguy hiểm đến lúc chân đạp phanh, tài xế thường mất 1 đến 1,5 giây. Ở 100 km/h xe đi khoảng 28 m mỗi giây, nên chỉ riêng 1,5 giây phản xạ đã là khoảng 42 m. Khi mệt mỏi, buồn ngủ, mất tập trung hoặc nhìn điện thoại, thời gian này dài hơn đáng kể.",
+      "nguon": "Kiến thức an toàn lái xe; giả định 1,5 s trong adas/alert/thresholds.py",
+      "tu_khoa": "thời gian phản xạ phản ứng chậm bao lâu giây mất tập trung điện thoại"
+    },
+    {
+      "id": "vl_he_so_bam",
+      "nhom": "Vật lý phanh",
+      "tieu_de": "Hệ số bám mặt đường và hệ số nhân khoảng cách",
+      "noi_dung": "Quãng phanh tỉ lệ nghịch với hệ số bám giữa lốp và mặt đường, nên phần mềm ước tính hệ số nhân khoảng cách bằng khoảng 0,7 chia cho hệ số bám. Hệ số bám ước tính: đường khô 0,7 (nhân 1,0); đường ướt, mưa nhỏ 0,5 (nhân 1,4); sương mù 0,6 (nhân 1,5, thêm biên do nhìn kém); mưa to, đọng nước 0,35 (nhân 2,0); đường trơn dầu, bùn, sỏi 0,25 (nhân 2,5).",
+      "nguon": "Mô hình của phần mềm (ROAD_CONDITIONS, adas/alert/thresholds.py)",
+      "tu_khoa": "hệ số bám ma sát lốp hệ số nhân thời tiết weather factor cách tính hệ số ma sát mặt đường ảnh hưởng khoảng cách"
+    },
+    {
+      "id": "vl_quy_tac_2_giay",
+      "nhom": "Vật lý phanh",
+      "tieu_de": "Quy tắc 2 giây",
+      "noi_dung": "Quy tắc 2 giây: khi xe phía trước đi qua một mốc cố định bên đường (cột, biển báo), bạn đếm \"một nghìn lẻ một, một nghìn lẻ hai\"; nếu xe mình tới mốc trước khi đếm xong thì đang bám quá gần. Khoảng cách tương ứng bằng tốc độ (m/s) nhân 2, ví dụ 50 km/h là khoảng 28 m. Phần mềm dùng quy tắc này cho tốc độ dưới 60 km/h; bạn có thể tăng số giây trong Cài đặt.",
+      "nguon": "Kỹ năng lái xe an toàn; time_gap_s trong phần mềm",
+      "tu_khoa": "quy tắc 2 giây hai giây đếm giây time gap giãn cách thời gian bám quá gần bám đuôi làm sao biết"
+    },
+    {
+      "id": "vl_ttc",
+      "nhom": "Vật lý phanh",
+      "tieu_de": "TTC: thời gian còn lại trước khi va chạm",
+      "noi_dung": "TTC (Time To Collision) là khoảng cách tới xe trước chia cho tốc độ tiếp cận, tức là bao nhiêu giây nữa sẽ đâm vào nếu cả hai giữ nguyên tốc độ. Phần mềm cảnh báo khi TTC dưới 4 giây và báo nguy hiểm khi dưới 2 giây (đường khô; điều kiện xấu thì các mốc này tăng lên). Quy trình thử cảnh báo va chạm phía trước (FCW) của NHTSA yêu cầu hệ thống cảnh báo khi TTC còn khoảng 2,0 đến 2,4 giây tùy kịch bản.",
+      "nguon": "NHTSA NCAP, quy trình thử FCW (2013); ngưỡng TTC của phần mềm",
+      "tu_khoa": "ttc time to collision thời gian va chạm là gì giây tốc độ tiếp cận"
+    },
+    {
+      "id": "vl_toc_do_tiep_can",
+      "nhom": "Vật lý phanh",
+      "tieu_de": "Tốc độ tiếp cận (xe trước phanh)",
+      "noi_dung": "Tốc độ tiếp cận là tốc độ khoảng cách tới xe trước đang giảm. Khi xe trước phanh gấp, khoảng cách có thể đang đủ nhưng TTC giảm rất nhanh, vì vậy phần mềm xét cả khoảng cách lẫn TTC: chỉ cần một trong hai vượt ngưỡng là nâng mức cảnh báo. Tốc độ tiếp cận được ước lượng bằng bộ lọc Kalman trên chuỗi khoảng cách, có sau khoảng 0,6 giây kể từ khi thấy xe.",
+      "nguon": "Thiết kế phần mềm (adas/distance/kalman.py)",
+      "tu_khoa": "xe trước phanh gấp tiếp cận áp sát lại gần nhanh đột ngột"
+    },
+    {
+      "id": "vl_tam_nhin",
+      "nhom": "Vật lý phanh",
+      "tieu_de": "Tốc độ khuyến nghị khi tầm nhìn hạn chế",
+      "noi_dung": "Khi tầm nhìn hạn chế, cần chạy đủ chậm để quãng đường dừng xe không vượt quá tầm nhìn. Với sương mù (hệ số bám 0,6): tầm nhìn 50 m không nên quá khoảng 61 km/h; tầm nhìn 100 m không nên quá khoảng 96 km/h; tầm nhìn 150 m không nên quá khoảng 123 km/h. Hãy nói với trợ lý tầm nhìn hiện tại, ví dụ \"sương mù tầm nhìn 80 m\", để phần mềm tính tốc độ khuyến nghị.",
+      "nguon": "Tính bằng adas/alert/thresholds.py (phản xạ 1,5 s + phanh)",
+      "tu_khoa": "tầm nhìn hạn chế nhìn xa được bao nhiêu chạy tốc độ nào khuyến nghị sương mù"
+    },
+    {
+      "id": "dk_mua_nho",
+      "nhom": "Điều kiện đường",
+      "tieu_de": "Mưa nhỏ, mặt đường ướt",
+      "noi_dung": "Mặt đường ướt làm độ bám giảm xuống khoảng 0,5, quãng phanh dài hơn khoảng 1,4 lần, nên phần mềm nhân ngưỡng khoảng cách với 1,4. Những phút đầu cơn mưa thường trơn nhất vì nước trộn với dầu và bụi trên mặt đường. Nên bật đèn cốt, giảm tốc và tránh phanh, đánh lái đột ngột.",
+      "nguon": "Mô hình của phần mềm (ROAD_CONDITIONS: wet)",
+      "tu_khoa": "mưa nhỏ mưa phùn lất phất đường ướt mưa đầu mùa trơn"
+    },
+    {
+      "id": "dk_mua_to",
+      "nhom": "Điều kiện đường",
+      "tieu_de": "Mưa to, đọng nước và hiện tượng trượt nước",
+      "noi_dung": "Khi mưa to, mặt đường đọng nước, lốp có thể nổi trên lớp nước (trượt nước, aquaplaning) và gần như mất lái, phanh. Phần mềm ước tính độ bám còn khoảng 0,35 và giữ khoảng cách gấp đôi mức đường khô, mốc TTC cũng tăng lên 6 giây (cảnh báo) và 3 giây (nguy hiểm). Nếu cảm thấy vô lăng nhẹ bất thường, nhả ga từ từ, giữ thẳng lái, không phanh gấp.",
+      "nguon": "Mô hình của phần mềm (ROAD_CONDITIONS: heavy_rain)",
+      "tu_khoa": "mưa to mưa lớn mưa bão giông đọng nước ngập trượt nước aquaplaning vô lăng nhẹ"
+    },
+    {
+      "id": "dk_suong_mu",
+      "nhom": "Điều kiện đường",
+      "tieu_de": "Sương mù, tầm nhìn kém",
+      "noi_dung": "Trong sương mù, mối nguy chính là nhìn thấy xe trước quá muộn. Phần mềm nhân khoảng cách với 1,5 và, nếu biết tầm nhìn, khuyến nghị tốc độ tối đa để dừng kịp trong phạm vi nhìn thấy (không nói rõ tầm nhìn thì giả định 100 m). Nên bật đèn sương mù hoặc đèn cốt; không bật đèn pha vì ánh sáng phản xạ lại từ sương làm chói, nhìn kém hơn. Lưu ý camera cũng nhìn kém trong sương, nên khoảng cách đo được có thể kém tin cậy hơn.",
+      "nguon": "Mô hình của phần mềm (ROAD_CONDITIONS: fog)",
+      "tu_khoa": "sương mù khói bụi mù mịt tầm nhìn kém đèn sương mù đèn pha chói"
+    },
+    {
+      "id": "dk_tron_truot",
+      "nhom": "Điều kiện đường",
+      "tieu_de": "Đường trơn trượt: dầu loang, bùn, sỏi",
+      "noi_dung": "Dầu loang, bùn đất, sỏi cát hoặc băng làm độ bám rất thấp (khoảng 0,25). Phần mềm nhân ngưỡng khoảng cách với 2,5 và tăng mốc TTC. Giảm tốc rõ rệt trước khi vào đoạn trơn, giữ chân ga đều, tránh phanh gấp và đánh lái mạnh; xe có ABS thì đạp phanh dứt khoát, không nhấp nhả.",
+      "nguon": "Mô hình của phần mềm (ROAD_CONDITIONS: slippery)",
+      "tu_khoa": "trơn trượt dầu loang bùn sỏi cát băng đóng băng mất bám abs"
+    },
+    {
+      "id": "dk_ban_dem",
+      "nhom": "Điều kiện đường",
+      "tieu_de": "Lái ban đêm, thiếu sáng",
+      "noi_dung": "Ban đêm mắt nhận biết chướng ngại chậm hơn và khó ước lượng khoảng cách, nên phần mềm nhân thêm hệ số 1,2 và tăng mốc TTC 0,5 giây. Dùng đèn chiếu gần khi có xe ngược chiều hoặc bám sau xe khác, tránh nhìn thẳng vào đèn xe đối diện. Camera ban đêm cũng nhận diện kém hơn ban ngày, nhất là xe ở xa.",
+      "nguon": "Mô hình của phần mềm (MODIFIERS: night)",
+      "tu_khoa": "ban đêm buổi tối thiếu sáng đêm khuya chạy đêm đèn chói camera ban đêm"
+    },
+    {
+      "id": "dk_cho_nang",
+      "nhom": "Điều kiện đường",
+      "tieu_de": "Xe chở nặng, xe tải, xe khách",
+      "noi_dung": "Xe chở nặng, xe tải, xe khách có quán tính lớn nên quãng phanh dài hơn xe con. Phần mềm nhân thêm hệ số 1,3 khi bạn cho biết xe đang chở nặng. Khi đổ dốc dài nên dùng số thấp và phanh động cơ để phanh chính không bị nóng, mất hiệu quả.",
+      "nguon": "Mô hình của phần mềm (MODIFIERS: heavy_vehicle)",
+      "tu_khoa": "chở nặng xe tải xe khách container đầy hàng quán tính đổ dốc phanh động cơ"
+    },
+    {
+      "id": "dk_met_moi",
+      "nhom": "Điều kiện đường",
+      "tieu_de": "Tài xế mệt mỏi, buồn ngủ",
+      "noi_dung": "Mệt mỏi làm thời gian phản xạ dài ra, nên phần mềm nhân thêm hệ số 1,15 và tăng mốc TTC. Đây chỉ là biên an toàn: buồn ngủ khi lái trên cao tốc rất nguy hiểm, cách đúng là vào trạm dừng nghỉ, không phải tăng khoảng cách rồi chạy tiếp.",
+      "nguon": "Mô hình của phần mềm (MODIFIERS: tired)",
+      "tu_khoa": "mệt mỏi buồn ngủ ngủ gật lái lâu thiếu ngủ mỏi mắt nghỉ ngơi trạm dừng"
+    },
+    {
+      "id": "dk_ket_hop",
+      "nhom": "Điều kiện đường",
+      "tieu_de": "Nhiều yếu tố cùng lúc",
+      "noi_dung": "Các yếu tố được nhân dồn: ví dụ mưa to (2,0) vào ban đêm (1,2) là 2,4 lần. Tổng hệ số được giới hạn tối đa 3,0 lần để ngưỡng không dài tới mức vô nghĩa; khi điều kiện xấu tới mức đó, cách an toàn hơn là giảm tốc độ hoặc dừng nghỉ. Mỗi câu bạn mô tả sẽ thay điều kiện mặt đường, còn yếu tố ban đêm, chở nặng, mệt được cộng thêm.",
+      "nguon": "Mô hình của phần mềm (condition_policy, MAX_FACTOR = 3,0)",
+      "tu_khoa": "kết hợp nhiều yếu tố nhân dồn cộng thêm tối đa 3 lần hệ số tổng hệ số nhân bao nhiêu ví dụ mưa to ban đêm 2,4 tối đa 3,0"
+    },
+    {
+      "id": "dk_het_mua",
+      "nhom": "Điều kiện đường",
+      "tieu_de": "Hết mưa, trở lại bình thường",
+      "noi_dung": "Khi trời tạnh và mặt đường khô lại, hãy nói \"hết mưa\" hoặc \"đường khô ráo\" để trợ lý đưa hệ số về 1,0 (theo bảng quy định). Ngưỡng theo dải tốc độ bạn đặt trong Cài đặt vẫn được giữ nguyên. Mặt đường có thể còn ướt một lúc sau mưa, nên chỉ đặt lại khi đường đã khô thật.",
+      "nguon": "Hướng dẫn sử dụng phần mềm",
+      "tu_khoa": "hết mưa tạnh mưa khô ráo bình thường đặt lại mặc định reset trở lại"
+    },
+    {
+      "id": "app_muc_canh_bao",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Ba mức cảnh báo: an toàn, cảnh báo, nguy hiểm",
+      "noi_dung": "Phần mềm có ba mức: AN TOÀN (xanh lá) khi khoảng cách lớn hơn ngưỡng cảnh báo; CẢNH BÁO (vàng cam, \"Giữ khoảng cách\") khi khoảng cách dưới ngưỡng cảnh báo hoặc TTC dưới mốc cảnh báo; NGUY HIỂM (đỏ, \"Giảm tốc ngay\") khi dưới ngưỡng nguy hiểm. Khung xe phía trước đổi màu theo mức và có tiếng bíp riêng cho từng mức. Mức mới phải kéo dài ít nhất 0,1 giây mới nâng, và giữ tối thiểu 0,8 giây trước khi hạ, để không nhấp nháy.",
+      "nguon": "Hướng dẫn sử dụng phần mềm",
+      "tu_khoa": "mức cảnh báo màu xanh vàng đỏ an toàn cảnh báo nguy hiểm nghĩa là gì nhấp nháy không tắt ngay hạ mức giữ cảnh báo chống nhấp nháy"
+    },
+    {
+      "id": "app_cach_tinh_nguong",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Cách phần mềm tính ngưỡng cảnh báo",
+      "noi_dung": "Ngưỡng cơ sở là ngưỡng theo dải tốc độ (từ 60 km/h, không thấp hơn bảng quy định) hoặc tốc độ nhân số giây giãn cách (dưới 60 km/h), tối thiểu 5 m. Ngưỡng cảnh báo bằng ngưỡng cơ sở nhân hệ số điều kiện đường. Ngưỡng nguy hiểm bằng một nửa ngưỡng cảnh báo (tỉ lệ nguy hiểm 0,5), nhưng không dưới 5 m. Ví dụ 100 km/h, mưa to: 70 m nhân 2,0 là 140 m cảnh báo, dưới 70 m là nguy hiểm.",
+      "nguon": "Thiết kế phần mềm (compute_thresholds)",
+      "tu_khoa": "cách tính ngưỡng công thức ngưỡng cảnh báo nguy hiểm tỉ lệ danger ratio tại sao 140"
+    },
+    {
+      "id": "app_nguong_dai",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Tùy chỉnh ngưỡng theo dải tốc độ",
+      "noi_dung": "Vào Cài đặt, thẻ \"Ngưỡng cảnh báo\" để đặt khoảng cách cảnh báo khi đường khô cho từng dải: 60, trên 60 đến 80, trên 80 đến 100, trên 100 đến 120 km/h, và số giây giãn cách cho tốc độ dưới 60 km/h. Giá trị không được thấp hơn mức quy định; nút \"Đặt lại bằng mức tối thiểu theo luật\" đưa về 35/55/70/100 m. Trợ lý AI không sửa các ngưỡng này, chỉ đổi hệ số điều kiện đường.",
+      "nguon": "Hướng dẫn sử dụng phần mềm",
+      "tu_khoa": "tùy chỉnh đổi sửa ngưỡng dải tốc độ cài đặt tăng giảm khoảng cách cảnh báo"
+    },
+    {
+      "id": "app_can_chinh",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Căn chỉnh camera",
+      "noi_dung": "Khoảng cách chỉ đúng khi camera đã được căn chỉnh. Bấm \"Căn chỉnh camera\": trình căn chỉnh 3 bước hỏi chiều cao camera (chọn loại xe hoặc đo bằng thước), tự tìm đường chân trời từ vạch kẻ đường, rồi lưu. Có thể dùng \"Căn chỉnh nâng cao (chấm 4 điểm)\" trên hai mép làn, làn cao tốc rộng 3,75 m. Mỗi nguồn video, camera lưu căn chỉnh riêng và tự dùng lại lần sau.",
+      "nguon": "Hướng dẫn sử dụng phần mềm",
+      "tu_khoa": "căn chỉnh camera hiệu chỉnh ipm chấm 4 điểm chiều cao camera đường chân trời sai khoảng cách"
+    },
+    {
+      "id": "app_tu_can_chinh",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Tự căn chỉnh khi chạy",
+      "noi_dung": "Với nguồn chưa có căn chỉnh, phần mềm tự tìm điểm tụ (đường chân trời) trong những giây đầu và chỉ chấp nhận khi nhiều lần đo liên tiếp khớp nhau; trong lúc chờ, phần mềm chưa ghi vi phạm. Khi chạy, phần mềm tiếp tục tinh chỉnh từ vạch kẻ làn (bề rộng làn 3,75 m) và báo khi thấy camera bị lệch.",
+      "nguon": "Thiết kế phần mềm (AutoInitializer, online_calib)",
+      "tu_khoa": "tự động căn chỉnh tự căn chỉnh chưa căn chỉnh điểm tụ lệch camera"
+    },
+    {
+      "id": "app_toc_do",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Tốc độ xe chủ lấy từ đâu",
+      "noi_dung": "Phần mềm tự đo tốc độ xe chủ từ chuyển động của vạch kẻ đứt trên video (sai số khoảng 1 đến 2 km/h khi camera đã căn chỉnh tốt). Nếu muốn, bạn chọn tốc độ bằng các nút ở thẻ Tốc độ xe, hoặc nói với trợ lý \"tôi đang chạy 90 km/h\"; khi đó tự đo sẽ tắt, bật lại ở thẻ Tốc độ xe. Trên app Android, tốc độ lấy từ GPS.",
+      "nguon": "Hướng dẫn sử dụng phần mềm",
+      "tu_khoa": "tốc độ xe tự đo đo tốc độ vạch kẻ gps nhập tốc độ sai tốc độ bật lại tắt tự đo"
+    },
+    {
+      "id": "app_do_khoang_cach",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Phần mềm đo khoảng cách như thế nào",
+      "noi_dung": "Mô hình YOLOv11 nhận diện xe trên từng khung hình (ô tô, xe tải, xe khách, xe máy). Điểm giữa cạnh dưới khung xe là chỗ bánh xe chạm đường; phép biến đổi phối cảnh ngược (IPM) quy đổi điểm này ra mét trên mặt đường. Bộ lọc Kalman làm mượt khoảng cách và ước lượng tốc độ tiếp cận. Xe được xét là xe gần nhất trong làn của bạn.",
+      "nguon": "Thiết kế phần mềm (YOLOv11 + IPM + Kalman)",
+      "tu_khoa": "đo khoảng cách như thế nào yolo ipm nhận diện xe hoạt động ra sao nguyên lý biết cách xe phía trước bằng cách nào đo được"
+    },
+    {
+      "id": "app_gioi_han",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Giới hạn độ chính xác",
+      "noi_dung": "IPM giả định mặt đường phẳng, nên lên xuống dốc làm sai khoảng cách, và sai số tăng mạnh khi xe ở xa hơn khoảng 80 đến 100 m. Xe xa hơn tầm đo tin cậy (mặc định 150 m) hiện nhãn \"Xa\" và không gây cảnh báo. Camera chưa căn chỉnh đúng thì khoảng cách và tốc độ đều sai. Phần mềm là công cụ hỗ trợ: tài xế vẫn phải tự quan sát và giữ khoảng cách.",
+      "nguon": "Thiết kế phần mềm; README",
+      "tu_khoa": "độ chính xác sai số đúng không tin được không dốc xa giới hạn hạn chế xe ở xa 200 m tầm đo đo được không"
+    },
+    {
+      "id": "app_xe_trong_lan",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Xe nào được cảnh báo",
+      "noi_dung": "Phần mềm tìm làn xe của bạn từ vạch kẻ đường; xe được cảnh báo là xe gần nhất nằm trong làn đó. Khi chưa thấy vạch, phần mềm dùng hành lang rộng khoảng 3,8 m quanh trục xe. Xe ở làn bên cạnh chỉ hiện thông tin, không gây cảnh báo (có thể đổi trong Cài đặt).",
+      "nguon": "Thiết kế phần mềm (lane.py, estimator.py)",
+      "tu_khoa": "xe làn bên cạnh làn khác cảnh báo nhầm xe nào được xét làn xe chủ"
+    },
+    {
+      "id": "app_nhat_ky",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Nhật ký vi phạm và lịch sử",
+      "noi_dung": "Mỗi lần bám quá gần (một đợt cảnh báo hoặc nguy hiểm liên tục với cùng một xe) được ghi một dòng vi phạm kèm ảnh chụp, thời điểm, tốc độ, khoảng cách và mức. Xem ở thẻ Vi phạm bên phải, hoặc bấm \"Lịch sử\" để xem theo phiên, xuất CSV, xem lịch sử cấu hình và ma trận camera. Dữ liệu lưu trong data/adas.db, ảnh trong data/snapshots.",
+      "nguon": "Hướng dẫn sử dụng phần mềm",
+      "tu_khoa": "nhật ký vi phạm lịch sử xem lại xuất csv ảnh chụp lưu ở đâu cơ sở dữ liệu excel danh sách"
+    },
+    {
+      "id": "app_nguon_video",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Mở video, camera",
+      "noi_dung": "Dùng menu nguồn ở đầu cửa sổ để mở file video hành trình, camera USB hoặc luồng camera mạng (rtsp://...), hoặc một ảnh. Các nguồn đã dùng hiện trong danh sách gần đây. Bấm Bắt đầu để chạy, có thể bật Ghi hình để lưu video kèm lớp hiển thị và bật hoặc tắt Âm thanh cảnh báo.",
+      "nguon": "Hướng dẫn sử dụng phần mềm",
+      "tu_khoa": "mở video camera usb rtsp nguồn bắt đầu ghi hình âm thanh tắt tiếng"
+    },
+    {
+      "id": "app_tro_ly",
+      "nhom": "Ứng dụng",
+      "tieu_de": "Trợ lý AI làm được gì",
+      "noi_dung": "Trợ lý nhận mô tả tình huống bằng tiếng Việt (có dấu hoặc không dấu): thời tiết, mặt đường, ánh sáng, tải trọng, tình trạng tài xế, tốc độ, tầm nhìn; rồi đổi hệ số ngưỡng cảnh báo cho phù hợp và giải thích căn cứ. Trợ lý cũng trả lời câu hỏi về quy định, cách tính và cách dùng phần mềm, kèm nguồn. Mặc định chạy offline, không cần Internet; có thể bật Claude trong Cài đặt, thẻ Trợ lý AI.",
+      "nguon": "Hướng dẫn sử dụng phần mềm",
+      "tu_khoa": "trợ lý ai làm được gì hỏi gì chatbot offline claude internet"
+    },
+    {
+      "id": "kn_khi_nguy_hiem",
+      "nhom": "Kỹ năng lái",
+      "tieu_de": "Khi phần mềm báo nguy hiểm",
+      "noi_dung": "Khi báo NGUY HIỂM: nhả ga ngay, phanh đều và dứt khoát, quan sát gương; không đánh lái gấp sang làn khác khi chưa chắc làn đó trống. Sau đó giãn lại khoảng cách tới mức an toàn rồi mới tăng tốc. Nếu bị cảnh báo liên tục, hãy giảm tốc độ thay vì bám theo xe trước.",
+      "nguon": "Kỹ năng lái xe an toàn",
+      "tu_khoa": "báo nguy hiểm làm gì xử lý phanh thế nào giảm tốc ngay bị cảnh báo liên tục"
+    },
+    {
+      "id": "kn_xe_lon",
+      "nhom": "Kỹ năng lái",
+      "tieu_de": "Đi sau xe tải, xe container",
+      "noi_dung": "Bám sau xe tải, container che khuất tầm nhìn phía trước và bạn khó thấy chướng ngại hoặc dòng xe phanh. Nên giữ khoảng cách lớn hơn mức tối thiểu để thấy được phía trước, tránh đi lâu trong điểm mù cạnh thân xe lớn, và chỉ vượt khi đủ quãng đường, tài xế xe lớn có thể thấy bạn.",
+      "nguon": "Kỹ năng lái xe an toàn",
+      "tu_khoa": "xe tải container xe lớn điểm mù che khuất vượt xe đi sau nguy hiểm gì"
+    },
+    {
+      "id": "kn_chuyen_lan",
+      "nhom": "Kỹ năng lái",
+      "tieu_de": "Chuyển làn và bị xe khác chen vào",
+      "noi_dung": "Khi có xe chen vào trước, khoảng cách bị rút ngắn đột ngột và phần mềm có thể báo ngay. Hãy nhả ga để giãn lại khoảng cách thay vì phanh gấp. Khi chính bạn chuyển làn, bật xi nhan sớm, kiểm tra gương và điểm mù, và chỉ chuyển khi khoảng cách tới xe phía trước ở làn mới đủ an toàn.",
+      "nguon": "Kỹ năng lái xe an toàn",
+      "tu_khoa": "chuyển làn chen ngang chen vào xi nhan nhập làn tách làn tạt đầu cắt mặt xe khác"
+    }
+  ]
+}
