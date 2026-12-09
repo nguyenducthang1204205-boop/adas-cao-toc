@@ -430,6 +430,37 @@ def test_alert():
         print(f"[OK] Chống nhiễu {fps} khung/s: nâng mức sau {t_up:.2f} s, khung nhầm đơn lẻ bị bỏ qua")
 
 
+def test_config_lock():
+    """Khóa cấu hình: luồng đọc (như pipeline) không bao giờ thấy chính sách đang đổi dở."""
+    import threading
+    from adas.config import CONFIG_LOCK, update_inplace
+    a = SafetyPolicy()
+    b = SafetyPolicy(band_gaps_m=[40.0, 60.0, 80.0, 110.0], weather_factor=1.4, danger_ratio=0.6,
+                     condition="Mưa", road_mu=0.5)
+    ok_pairs = {(a.weather_factor, a.danger_ratio, a.band_gaps_m[2]), (b.weather_factor, b.danger_ratio, b.band_gaps_m[2])}
+    shared = SafetyPolicy()
+
+    def writer(stop):
+        i = 0
+        while not stop.is_set():
+            with CONFIG_LOCK:
+                update_inplace(shared, a if i % 2 else b)
+            i += 1
+
+    stop = threading.Event()
+    th = threading.Thread(target=writer, args=(stop,), daemon=True)
+    th.start()
+    mixed = 0
+    for _ in range(20000):
+        with CONFIG_LOCK:          # như pipeline: đọc trọn bộ tham số trong khóa
+            key = (shared.weather_factor, shared.danger_ratio, shared.band_gaps_m[2])
+        mixed += key not in ok_pairs
+    stop.set()
+    th.join()
+    assert mixed == 0, mixed
+    print("[OK] Khóa cấu hình: 20000 lần đọc trong khi luồng khác liên tục đổi chính sách, không lần nào lẫn lộn")
+
+
 def test_database():
     """CSDL trên file tạm: cấu hình, lịch sử, phiên, vi phạm, view thống kê, xóa dây chuyền."""
     import tempfile
@@ -753,6 +784,7 @@ if __name__ == "__main__":
     test_tracker()
     test_thresholds()
     test_alert()
+    test_config_lock()
     test_rag()
     test_camera_matrix()
     test_camera_model()

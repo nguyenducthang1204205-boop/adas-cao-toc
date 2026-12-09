@@ -213,6 +213,20 @@ def main():
     export(src, out, "09_quan_ly_nguon", "Quản lý nguồn video/camera", app)
     src.reject()
 
+    # ---- 10. Trợ lý AI: đề xuất chờ người dùng xác nhận ----
+    win.tabs.setCurrentWidget(win.chat)
+    for i, text in enumerate(("Trời mưa to, tôi đang chạy 90 km/h", "Có sương mù, tầm nhìn khoảng 80 m")):
+        win.chat.submit(text)
+        if not _pump(app, 20, win.chat.has_proposal):
+            print(f"  Trợ lý không đưa ra đề xuất cho câu: {text}")
+            break
+        if i == 0:
+            win.chat.apply_btn.click()       # áp dụng câu đầu, để câu thứ hai hiện thẻ xác nhận
+            _pump(app, 0.3)
+    _pump(app, 0.3)
+    export(win, out, "10_tro_ly_xac_nhan", "Trợ lý AI - đề xuất chờ xác nhận", app)
+    win.tabs.grab().save(str(out / "10b_tro_ly_khung_chat.png"))
+
     win.close()
     shutil.rmtree(tmp, ignore_errors=True)
     print("Xong.")

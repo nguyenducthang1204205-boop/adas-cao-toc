@@ -1,0 +1,582 @@
+{
+ "mo_ta": "Bộ câu đánh giá độ đúng tham số của trợ lý (điều kiện đường, yếu tố cộng thêm, tốc độ, tầm nhìn). Đáp án ghi theo nghĩa của câu, soạn trước khi chạy và không dùng để chỉnh luật. base = điều kiện đang áp dụng trước câu hỏi (mặc định dry). speed/visibility = null khi câu không nêu. Nhóm 'tu_khoa': câu dùng cách nói có trong danh sách từ khóa (người soạn đã đọc luật, nên là giới hạn trên). Nhóm 'dien_dat_khac': cách nói cố ý không có trong danh sách từ khóa, để đo khả năng khái quát.",
+ "cau": [
+  {
+   "id": "D01",
+   "text": "Trời mưa to quá",
+   "cond": "heavy_rain",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D02",
+   "text": "troi mua to, dang chay 90 km/h",
+   "cond": "heavy_rain",
+   "mods": [],
+   "speed": 90,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D03",
+   "text": "Mưa lất phất, đường hơi ướt",
+   "cond": "wet",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D04",
+   "text": "Đường ướt sau cơn mưa",
+   "cond": "wet",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D05",
+   "text": "Mưa nặng hạt, nước đọng trên mặt đường",
+   "cond": "heavy_rain",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D06",
+   "text": "Có sương mù dày, tầm nhìn chừng 50 m",
+   "cond": "fog",
+   "mods": [],
+   "speed": null,
+   "visibility": 50,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D07",
+   "text": "suong mu, tam nhin khoang 80 m",
+   "cond": "fog",
+   "mods": [],
+   "speed": null,
+   "visibility": 80,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D08",
+   "text": "Tầm nhìn chỉ khoảng 120 m do khói bụi",
+   "cond": "fog",
+   "mods": [],
+   "speed": null,
+   "visibility": 120,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D09",
+   "text": "Phía trước có dầu loang trên đường",
+   "cond": "slippery",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D10",
+   "text": "Đường nhiều bùn đất do công trình",
+   "cond": "slippery",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D11",
+   "text": "Mặt đường có cát và sỏi",
+   "cond": "slippery",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D12",
+   "text": "Trời tối, đường không có đèn",
+   "cond": "dry",
+   "mods": [
+    "night"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D13",
+   "text": "Tôi lái ban đêm, hơi mệt",
+   "cond": "dry",
+   "mods": [
+    "night",
+    "tired"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D14",
+   "text": "Xe tải chở nặng, đang chạy 80 km/h",
+   "cond": "dry",
+   "mods": [
+    "heavy_vehicle"
+   ],
+   "speed": 80,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D15",
+   "text": "Tôi buồn ngủ quá",
+   "cond": "dry",
+   "mods": [
+    "tired"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D16",
+   "text": "Trời mưa to vào ban đêm, tôi lái xe khách",
+   "cond": "heavy_rain",
+   "mods": [
+    "night",
+    "heavy_vehicle"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D17",
+   "text": "Đã tạnh mưa, đường khô rồi",
+   "base": "heavy_rain",
+   "cond": "dry",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D18",
+   "text": "Trời nắng đẹp",
+   "base": "wet",
+   "cond": "dry",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D19",
+   "text": "Đang chạy 110 km/h",
+   "cond": "dry",
+   "mods": [],
+   "speed": 110,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D20",
+   "text": "Tôi đi khoảng 70",
+   "cond": "dry",
+   "mods": [],
+   "speed": 70,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D21",
+   "text": "Mưa phùn nhẹ",
+   "cond": "wet",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D22",
+   "text": "Có giông, mưa như trút nước",
+   "cond": "heavy_rain",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D23",
+   "text": "Đường đóng băng",
+   "cond": "slippery",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D24",
+   "text": "Trời đang mưa, tầm nhìn khoảng 150 m",
+   "cond": "wet",
+   "mods": [],
+   "speed": null,
+   "visibility": 150,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D25",
+   "text": "Sương xuống nhiều lúc sáng sớm",
+   "cond": "fog",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D26",
+   "text": "Mù mịt không nhìn rõ xe phía trước",
+   "cond": "fog",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D27",
+   "text": "Lái lâu rồi, mỏi mắt",
+   "cond": "dry",
+   "mods": [
+    "tired"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D28",
+   "text": "Chở container trên cao tốc lúc nửa đêm",
+   "cond": "dry",
+   "mods": [
+    "night",
+    "heavy_vehicle"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D29",
+   "text": "duong tron do dau nhot",
+   "cond": "slippery",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D30",
+   "text": "Mưa rào bất chợt",
+   "cond": "heavy_rain",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D31",
+   "text": "Trời âm u nhưng đường vẫn khô",
+   "cond": "dry",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D32",
+   "text": "Có sương nhẹ, tầm nhìn khoảng 300 m",
+   "cond": "fog",
+   "mods": [],
+   "speed": null,
+   "visibility": 300,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D33",
+   "text": "Xe phía trước phanh gấp liên tục",
+   "cond": "dry",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D34",
+   "text": "Tôi đang chạy 100 km/h dưới trời mưa nhỏ",
+   "cond": "wet",
+   "mods": [],
+   "speed": 100,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D35",
+   "text": "Đèn pha xe ngược chiều chói mắt ban đêm",
+   "cond": "dry",
+   "mods": [
+    "night"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D36",
+   "text": "Tầm nhìn kém vì mưa lớn",
+   "cond": "heavy_rain",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D37",
+   "text": "đang mệt, chạy 60km/h",
+   "cond": "dry",
+   "mods": [
+    "tired"
+   ],
+   "speed": 60,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D38",
+   "text": "Lái xe tải 15 tấn đầy hàng",
+   "cond": "dry",
+   "mods": [
+    "heavy_vehicle"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D39",
+   "text": "Mặt đường ngập nước sau bão",
+   "cond": "heavy_rain",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D40",
+   "text": "Sương mù nhẹ ban đêm, tầm nhìn 60 m, chạy 70 km/h",
+   "cond": "fog",
+   "mods": [
+    "night"
+   ],
+   "speed": 70,
+   "visibility": 60,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D41",
+   "text": "Trời hơi ẩm ướt",
+   "cond": "wet",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D42",
+   "text": "troi toi roi, duong vang",
+   "cond": "dry",
+   "mods": [
+    "night"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D43",
+   "text": "mua bao lon qua",
+   "cond": "heavy_rain",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "D44",
+   "text": "Đường trơn, tôi chạy chậm còn 50 km/h",
+   "cond": "slippery",
+   "mods": [],
+   "speed": 50,
+   "visibility": null,
+   "nhom": "tu_khoa"
+  },
+  {
+   "id": "H01",
+   "text": "Mặt đường loáng nước",
+   "cond": "wet",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H02",
+   "text": "Trời đổ mưa ầm ầm",
+   "cond": "heavy_rain",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H03",
+   "text": "Mưa tầm tã cả buổi",
+   "cond": "heavy_rain",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H04",
+   "text": "Sương giăng kín đường",
+   "cond": "fog",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H05",
+   "text": "Không thấy gì phía trước, chỉ thấy khoảng 40 m",
+   "cond": "fog",
+   "mods": [],
+   "speed": null,
+   "visibility": 40,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H06",
+   "text": "Đường có nhớt xe tải đổ ra",
+   "cond": "slippery",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H07",
+   "text": "Tôi thức trắng đêm qua",
+   "cond": "dry",
+   "mods": [
+    "tired"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H08",
+   "text": "Chạy xe giường nằm 40 chỗ",
+   "cond": "dry",
+   "mods": [
+    "heavy_vehicle"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H09",
+   "text": "Đang 95 cây số giờ",
+   "cond": "dry",
+   "mods": [],
+   "speed": 95,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H10",
+   "text": "Vận tốc hiện tại tám mươi",
+   "cond": "dry",
+   "mods": [],
+   "speed": 80,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H11",
+   "text": "Trời chập choạng tối",
+   "cond": "dry",
+   "mods": [
+    "night"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H12",
+   "text": "Đường còn đọng vũng nước sau mưa",
+   "cond": "wet",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H13",
+   "text": "Có mưa đá",
+   "cond": "heavy_rain",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H14",
+   "text": "Khói từ đám cháy ven đường che tầm nhìn",
+   "cond": "fog",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H15",
+   "text": "Bánh xe bị trượt khi phanh",
+   "cond": "slippery",
+   "mods": [],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  },
+  {
+   "id": "H16",
+   "text": "Tài xế đã lái liền 5 tiếng",
+   "cond": "dry",
+   "mods": [
+    "tired"
+   ],
+   "speed": null,
+   "visibility": null,
+   "nhom": "dien_dat_khac"
+  }
+ ]
+}

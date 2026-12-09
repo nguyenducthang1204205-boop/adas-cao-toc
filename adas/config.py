@@ -7,6 +7,7 @@ ngay cả khi chưa có file cấu hình.
 
 import copy
 import json
+import threading
 from dataclasses import dataclass, field, asdict, fields, is_dataclass
 from pathlib import Path
 from typing import List
@@ -47,7 +48,7 @@ class ModelConfig:
     fallback_weights: str = "models/yolo11n.pt"  # Dự phòng: YOLOv11n COCO
     confidence: float = 0.35
     iou: float = 0.45
-    imgsz: int = 640
+    imgsz: int = 960                          # 960: mô hình chia theo video bỏ sót xe xa ở 640 (09/12)
     device: str = "auto"                      # auto | cpu | 0
     # Nhận diện thưa, bám vết dày (detection/tracking.py): YOLO mỗi N khung, các khung giữa bám vết bằng so khớp mẫu.
     # 0 = tự động (YOLO chiếm không quá nửa thời gian một khung); 1 = YOLO mọi khung.
@@ -150,6 +151,7 @@ DEFAULT_ASSISTANT_MODEL = ASSISTANT_MODELS[0][0]
 class AssistantConfig:
     model: str = DEFAULT_ASSISTANT_MODEL
     use_cloud: bool = False                   # Mặc định trợ lý offline (miễn phí); True -> gọi Claude
+    confirm_changes: bool = True              # Đề xuất của trợ lý chỉ áp dụng khi người dùng bấm "Áp dụng"
 
 
 @dataclass
@@ -210,6 +212,14 @@ class AppConfig:
         """Đường dẫn tương đối được tính theo thư mục ứng dụng."""
         path = Path(p)
         return path if path.is_absolute() else APP_DIR / path
+
+
+# Khóa dùng chung cho cấu hình: luồng giao diện giữ khóa khi ghi (update_inplace, đổi tốc độ...), luồng xử lý
+# giữ khóa trong đoạn đọc policy / speed_kmh / alert của mỗi khung -> một khung không bao giờ thấy bộ tham số
+# đang đổi dở (vd. đã có hệ số mưa mới nhưng còn ngưỡng dải cũ). Không giữ khóa khi chạy YOLO, nên giao diện
+# chờ tối đa vài phần nghìn giây. Một tiến trình chỉ có một AppConfig dùng chung nên một khóa toàn cục là đủ;
+# để ngoài dataclass thì asdict / deepcopy / lưu CSDL không bị ảnh hưởng.
+CONFIG_LOCK = threading.RLock()
 
 
 def update_inplace(dst, src) -> None:

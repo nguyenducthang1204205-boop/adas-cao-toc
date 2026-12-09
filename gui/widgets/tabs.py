@@ -6,7 +6,7 @@ import html
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
+    QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
     QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -17,6 +17,8 @@ from gui.widgets.common import muted, set_icon
 class ChatPanel(QWidget):
     """Khung hội thoại với Trợ lý AI."""
     send_requested = Signal(str)
+    proposal_accepted = Signal()
+    proposal_rejected = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -32,6 +34,24 @@ class ChatPanel(QWidget):
         self.view.setOpenExternalLinks(False)
         self.view.setMinimumHeight(40)
         lay.addWidget(self.view, 1)
+
+        # Thẻ đề xuất: trợ lý chỉ đề xuất, người dùng bấm "Áp dụng" thì ngưỡng mới có hiệu lực
+        self.proposal = QFrame()
+        self.proposal.setObjectName("proposal")
+        prow = QHBoxLayout(self.proposal)
+        prow.setContentsMargins(8, 6, 8, 6)
+        self.proposal_text = QLabel()
+        self.proposal_text.setWordWrap(True)
+        self.apply_btn = QPushButton("Áp dụng")
+        self.apply_btn.setObjectName("primary")
+        self.apply_btn.clicked.connect(self._accept)
+        self.reject_btn = QPushButton("Bỏ qua")
+        self.reject_btn.clicked.connect(self._reject)
+        prow.addWidget(self.proposal_text, 1)
+        prow.addWidget(self.apply_btn)
+        prow.addWidget(self.reject_btn)
+        self.proposal.hide()
+        lay.addWidget(self.proposal)
 
         row = QHBoxLayout()
         self.input = QLineEdit()
@@ -56,6 +76,25 @@ class ChatPanel(QWidget):
         self.input.clear()
         self.add_message("user", text)
         self.send_requested.emit(text)
+
+    def show_proposal(self, text: str):
+        """Hiện đề xuất thay đổi ngưỡng (thay đề xuất cũ nếu còn) kèm nút Áp dụng / Bỏ qua."""
+        self.proposal_text.setText(text)
+        self.proposal.show()
+
+    def hide_proposal(self):
+        self.proposal.hide()
+
+    def has_proposal(self) -> bool:
+        return not self.proposal.isHidden()
+
+    def _accept(self):
+        self.proposal.hide()
+        self.proposal_accepted.emit()
+
+    def _reject(self):
+        self.proposal.hide()
+        self.proposal_rejected.emit()
 
     def set_busy(self, busy: bool):
         self.send_btn.setEnabled(not busy)

@@ -66,6 +66,8 @@ QFrame#notice QPushButton { background: transparent; border: 1px solid #8a6414; 
 QFrame#notice QPushButton:hover { background: #2e230b; }
 
 /* ---------- Thẻ (card) ở cột phải: cùng kiểu cụm đồng hồ của bản mobile ---------- */
+QFrame#proposal { background: %(surface2)s; border: 1px solid %(accent)s; border-radius: 8px; }
+QFrame#proposal QLabel { background: transparent; color: %(text)s; }
 QFrame#card { background: %(surface)s; border: 1px solid %(border)s; border-radius: 16px; }
 QFrame#card QLabel, QFrame#card QCheckBox { background: transparent; }
 QFrame#card[level="warning"] { border: 2px solid %(warning)s; }

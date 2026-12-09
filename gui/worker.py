@@ -14,7 +14,7 @@ from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
 
 from adas.alert.violations import ViolationRecorder
-from adas.config import AppConfig
+from adas.config import CONFIG_LOCK, AppConfig
 from adas.detection.detector import VehicleDetector
 from adas.distance.camera_model import AutoInitializer
 from adas.pipeline import ADASPipeline
@@ -126,7 +126,8 @@ class ProcessingWorker(QThread):
             while self._running and ok:
                 self.last_frame = frame
                 if self._calib_dirty:
-                    self.pipeline.update_calibration()
+                    with CONFIG_LOCK:           # đọc cfg.calibration trọn vẹn (giao diện có thể đang ghi)
+                        self.pipeline.update_calibration()
                     self._calib_dirty = False
                     if auto is None:
                         auto_pending = False
@@ -136,7 +137,8 @@ class ProcessingWorker(QThread):
                 while self._speed_refs:
                     self.pipeline.online_calib.add_reference(*self._speed_refs.pop(0))
                 if auto is not None:
-                    found = auto.update(frame, cfg.calibration)
+                    with CONFIG_LOCK:
+                        found = auto.update(frame, cfg.calibration)
                     if found is not None:
                         auto = None                 # chờ giao diện áp dụng + lưu rồi gọi calibration_changed
                         self.calibration_initialized.emit(*found)

@@ -17,7 +17,7 @@ import numpy as np
 
 from adas.alert.engine import AlertManager
 from adas.alert.thresholds import RISK_ORDER, Thresholds, classify_risk, compute_thresholds
-from adas.config import AppConfig
+from adas.config import CONFIG_LOCK, AppConfig
 from adas.detection.detector import VehicleDetector
 from adas.detection.tracking import TemplateTracker, to_work_gray, work_scale
 from adas.distance.ego_speed import EgoSpeedEstimator
@@ -117,42 +117,45 @@ class ADASPipeline:
         t1 = time.perf_counter()
         timings["detection"] = (t1 - t0) * 1000
 
-        # [2] IPM Distance Calculation: làn xe chủ từ vạch kẻ, tốc độ xe chủ, điểm chạm đất -> mặt đường (m), TTC
-        cfg = self.cfg
-        lane_seen = None
-        if cfg.alert.auto_lane or cfg.auto_speed:      # đo tốc độ cũng cần vị trí vạch làn
-            lane_seen = self.lane_detector.update(frame, [d.bbox for d in detections])
-        else:
-            self.lane_detector.reset()
-        lane = lane_seen if cfg.alert.auto_lane else None
-        measured = None
-        if cfg.auto_speed and track:                   # ảnh tĩnh: không có chuyển động để đo
-            measured = self.speed_estimator.update(frame, lane_seen, t)
-        else:
-            self.speed_estimator.reset()
-        speed = measured if measured is not None else cfg.speed_kmh
-        calib = None
-        if cfg.auto_calib and track and (cfg.alert.auto_lane or cfg.auto_speed):
-            calib = self.online_calib.update(lane_seen, self.mapper, cfg.calibration, t, measured)
-        vehicles = self.estimator.estimate(detections, t, lane)
-        t2 = time.perf_counter()
-        timings["ipm"] = (t2 - t1) * 1000
+        # [2]+[3] đọc cấu hình dùng chung (căn chỉnh, policy, speed_kmh, alert): giữ CONFIG_LOCK để cả khung
+        #     dùng một bộ tham số trọn vẹn khi giao diện đang đổi cài đặt. YOLO ở [1] chạy ngoài khóa.
+        with CONFIG_LOCK:
+            # [2] IPM Distance Calculation: làn xe chủ từ vạch kẻ, tốc độ xe chủ, điểm chạm đất -> mặt đường (m), TTC
+            cfg = self.cfg
+            lane_seen = None
+            if cfg.alert.auto_lane or cfg.auto_speed:      # đo tốc độ cũng cần vị trí vạch làn
+                lane_seen = self.lane_detector.update(frame, [d.bbox for d in detections])
+            else:
+                self.lane_detector.reset()
+            lane = lane_seen if cfg.alert.auto_lane else None
+            measured = None
+            if cfg.auto_speed and track:                   # ảnh tĩnh: không có chuyển động để đo
+                measured = self.speed_estimator.update(frame, lane_seen, t)
+            else:
+                self.speed_estimator.reset()
+            calib = None
+            if cfg.auto_calib and track and (cfg.alert.auto_lane or cfg.auto_speed):
+                calib = self.online_calib.update(lane_seen, self.mapper, cfg.calibration, t, measured)
+            vehicles = self.estimator.estimate(detections, t, lane)
+            t2 = time.perf_counter()
+            timings["ipm"] = (t2 - t1) * 1000
 
-        # [3] Alert Engine: ngưỡng theo tốc độ/điều kiện -> mức rủi ro -> chống nhiễu + âm thanh
-        thr = compute_thresholds(speed, self.cfg.policy)
-        only_lane = self.cfg.alert.only_ego_lane
-        raw_level = "safe"
-        lead = None
-        for vs in vehicles:
-            if (only_lane and not vs.in_ego_lane) or vs.method == "Xa":
-                vs.risk = "info"  # ngoài làn, hoặc ngoài tầm đo tin cậy -> không cảnh báo
-                continue
-            vs.risk = classify_risk(vs.distance_m, vs.ttc_s, thr, self.cfg.policy)
-            if RISK_ORDER[vs.risk] > RISK_ORDER[raw_level]:
-                raw_level = vs.risk
-            if vs.in_ego_lane and lead is None:
-                lead = vs  # vehicles đã sắp xếp gần -> xa
-        level = self.alert.update(raw_level)
+            # [3] Alert Engine: ngưỡng theo tốc độ/điều kiện -> mức rủi ro -> chống nhiễu + âm thanh
+            speed = measured if measured is not None else cfg.speed_kmh
+            thr = compute_thresholds(speed, self.cfg.policy)
+            only_lane = self.cfg.alert.only_ego_lane
+            raw_level = "safe"
+            lead = None
+            for vs in vehicles:
+                if (only_lane and not vs.in_ego_lane) or vs.method == "Xa":
+                    vs.risk = "info"  # ngoài làn, hoặc ngoài tầm đo tin cậy -> không cảnh báo
+                    continue
+                vs.risk = classify_risk(vs.distance_m, vs.ttc_s, thr, self.cfg.policy)
+                if RISK_ORDER[vs.risk] > RISK_ORDER[raw_level]:
+                    raw_level = vs.risk
+                if vs.in_ego_lane and lead is None:
+                    lead = vs  # vehicles đã sắp xếp gần -> xa
+            level = self.alert.update(raw_level)
         timings["alert"] = (time.perf_counter() - t2) * 1000
 
         return FrameResult(vehicles=vehicles, lead=lead, lane=lane, thresholds=thr,

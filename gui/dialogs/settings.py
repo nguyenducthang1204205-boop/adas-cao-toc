@@ -26,8 +26,8 @@ CLASS_CHOICES = [("car", "Ô tô"), ("truck", "Xe tải"), ("bus", "Xe khách"),
                  ("Jeepney", "Xe Jeepney"), ("motorcycle", "Xe máy")]
 DEVICE_CHOICES = [("auto", "Tự động (ưu tiên card đồ họa)"), ("0", "Card đồ họa NVIDIA (GPU)"),
                   ("cpu", "Bộ xử lý (CPU) - chậm")]
-IMGSZ_CHOICES = [(480, "480 - nhanh nhất"), (640, "640 - mặc định"), (800, "800"),
-                 (960, "960 - thấy xe xa tốt hơn"), (1280, "1280 - chậm nhất")]
+IMGSZ_CHOICES = [(480, "480 - nhanh nhất"), (640, "640"), (800, "800"),
+                 (960, "960 - mặc định, thấy xe xa tốt hơn"), (1280, "1280 - chậm nhất")]
 
 
 def _dspin(value, lo, hi, step=0.1, decimals=2, suffix="", tip=""):
@@ -227,6 +227,10 @@ class SettingsDialog(QDialog):
         self.model_name.setEnabled(s.use_cloud)
         self.api_key.setEnabled(s.use_cloud)
         f.addRow(self.use_cloud)
+        self.confirm_changes = QCheckBox("Hỏi xác nhận trước khi áp dụng ngưỡng do trợ lý đề xuất")
+        self.confirm_changes.setChecked(s.confirm_changes)
+        self.confirm_changes.setToolTip("Nút điều kiện đường (chip) vẫn áp dụng ngay vì đó là lựa chọn của bạn")
+        f.addRow(self.confirm_changes)
         f.addRow("Mô hình:", self.model_name)
         f.addRow("API key:", self.api_key)
         f.addRow(self._note(
@@ -453,6 +457,7 @@ class SettingsDialog(QDialog):
         c.alert.hold_seconds = self.hold.value()
         c.realtime_playback = self.realtime.isChecked()
         c.assistant.use_cloud = self.use_cloud.isChecked()
+        c.assistant.confirm_changes = self.confirm_changes.isChecked()
         c.assistant.model = self.model_name.currentData() or DEFAULT_ASSISTANT_MODEL
         self.api_key_value = self.api_key.text().strip()
         self.accept()

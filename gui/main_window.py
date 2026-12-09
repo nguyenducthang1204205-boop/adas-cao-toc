@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from adas.alert.thresholds import compute_thresholds
 from adas.assistant import AssistantResult, SafetyAssistant
-from adas.config import AppConfig, CalibrationConfig, SafetyPolicy, _from_dict, update_inplace
+from adas.config import CONFIG_LOCK, AppConfig, CalibrationConfig, SafetyPolicy, _from_dict, update_inplace
 from adas.distance.camera_model import generic_calibration
 from adas.formatting import vn_factor, vn_num
 from adas.paths import UI_ASSETS_DIR
@@ -48,6 +48,7 @@ class _AssistantTask(QRunnable):
         super().__init__()
         self.signals = _AssistantSignals()
         self.args = (assistant, message, policy, speed, scene)
+        self.auto_apply = False        # True: câu do người dùng bấm chip điều kiện -> áp dụng ngay
 
     def run(self):
         assistant, message, policy, speed, scene = self.args
@@ -394,6 +395,10 @@ class MainWindow(QMainWindow):
         tabs = _FillTabs()
         self.chat = ChatPanel()
         self.chat.send_requested.connect(self.ask_assistant)
+        self.chat.proposal_accepted.connect(self._accept_proposal)
+        self.chat.proposal_rejected.connect(self._reject_proposal)
+        self._pending = None           # đề xuất của trợ lý đang chờ người dùng bấm Áp dụng / Bỏ qua
+        self._chip_pending = False
         self.events = EventLog()
         self.events.history_requested.connect(self.open_history)
         self.events.count_changed.connect(
@@ -540,11 +545,13 @@ class MainWindow(QMainWindow):
             calib = _from_dict(CalibrationConfig, json.loads(cal["params_json"]))
             if asdict(calib) != asdict(self.cfg.calibration):
                 name = db.get_source(spec)["name"]
-                update_inplace(self.cfg.calibration, calib)
+                with CONFIG_LOCK:
+                    update_inplace(self.cfg.calibration, calib)
                 self.cfg.save(f"Nạp hiệu chỉnh IPM của nguồn: {name}")
                 self.statusBar().showMessage(f"Đã nạp ma trận camera #{cal['id']} của nguồn '{name}'")
         else:
-            update_inplace(self.cfg.calibration, generic_calibration(self.cfg.calibration))
+            with CONFIG_LOCK:
+                update_inplace(self.cfg.calibration, generic_calibration(self.cfg.calibration))
         return source_id, cal is not None
 
     # ------------------------------------------------------------------
@@ -669,10 +676,12 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _on_speed(self, v: float):
-        self.cfg.speed_kmh = v
+        with CONFIG_LOCK:
+            self.cfg.speed_kmh = v
 
     def _on_auto_speed(self, on: bool):
-        self.cfg.auto_speed = on
+        with CONFIG_LOCK:
+            self.cfg.auto_speed = on
         if not on:
             self.speed_panel.set_measured(None)
         self.cfg.save("Bật tự đo tốc độ" if on else "Tắt tự đo tốc độ (chọn tay)")
@@ -683,12 +692,16 @@ class MainWindow(QMainWindow):
         self.condition_panel.set_policy(self.cfg.policy)
 
     def toggle_sound(self):
-        self.cfg.alert.sound_enabled = self.act_sound.isChecked()
+        with CONFIG_LOCK:
+            self.cfg.alert.sound_enabled = self.act_sound.isChecked()
 
     def reset_policy(self):
         # Chỉ khôi phục điều kiện đường; ngưỡng theo dải tốc độ là cài đặt của người dùng, giữ nguyên
         p = self.cfg.policy
-        update_inplace(p, SafetyPolicy(time_gap_s=p.time_gap_s, band_gaps_m=list(p.band_gaps_m)))
+        self._pending = None
+        self.chat.hide_proposal()
+        with CONFIG_LOCK:
+            update_inplace(p, SafetyPolicy(time_gap_s=p.time_gap_s, band_gaps_m=list(p.band_gaps_m)))
         self._policy_changed()
         self.assistant.clear_history()
         self.chat.add_message("system", "Đã khôi phục tham số an toàn mặc định (đường khô ráo, tầm nhìn tốt). "
@@ -699,7 +712,9 @@ class MainWindow(QMainWindow):
     def _quick_condition(self, text: str):
         """Nút điều kiện đường: gửi câu mô tả cho Trợ lý AI (cùng đường đi với khung chat)."""
         self.tabs.setCurrentWidget(self.chat)
+        self._chip_pending = True      # người dùng tự chọn điều kiện: không cần hỏi lại
         self.chat.submit(text)
+        self._chip_pending = False
 
     # ------------------------------------------------------------------
     # Trợ lý AI
@@ -728,13 +743,15 @@ class MainWindow(QMainWindow):
         self.chat.set_busy(True)
         task = _AssistantTask(self.assistant, text, self.cfg.policy, self.speed_panel.effective_speed(),
                               self._scene_text())
+        task.auto_apply = self._chip_pending
         task.signals.done.connect(self._on_assistant)
         self._assistant_tasks.append(task)  # giữ tham chiếu tới khi xong
         QThreadPool.globalInstance().start(task)
 
     def _on_assistant(self, result):
         self.chat.set_busy(False)
-        self._assistant_tasks = [t for t in self._assistant_tasks if t.signals is not self.sender()]
+        task = next((t for t in self._assistant_tasks if t.signals is self.sender()), None)
+        self._assistant_tasks = [t for t in self._assistant_tasks if t is not task]
         if isinstance(result, Exception):
             self.chat.add_message("system", f"Lỗi trợ lý: {result}")
             return
@@ -748,15 +765,52 @@ class MainWindow(QMainWindow):
         if r.note:
             self.chat.add_message("system", r.note)
 
-        update_inplace(self.cfg.policy, r.policy)
+        if asdict(r.policy) == asdict(self.cfg.policy) and r.speed_kmh is None:
+            return                     # câu hỏi kiến thức: không đổi tham số nào
+        if self._pending is not None:
+            self.chat.add_message("system", "Đề xuất trước chưa được áp dụng, đã thay bằng đề xuất mới.")
+            self._pending = None
+        if (task is not None and task.auto_apply) or not self.cfg.assistant.confirm_changes:
+            self.chat.hide_proposal()
+            self._apply_assistant(r)
+            return
+        # Chỉ đề xuất: hiện ngưỡng cũ -> mới ở tốc độ hiện tại, chờ người dùng bấm Áp dụng
+        self._pending = r
+        speed = r.speed_kmh if r.speed_kmh is not None else self.speed_panel.effective_speed()
+        old = compute_thresholds(speed, self.cfg.policy)
+        new = compute_thresholds(speed, r.policy)
+        text = (f"Đề xuất: {r.policy.condition} · hệ số {vn_factor(r.policy.weather_factor)}. "
+                f"Ở {speed:.0f} km/h: cảnh báo từ {old.safe_m:.0f} thành {new.safe_m:.0f} m, "
+                f"nguy hiểm từ {old.danger_m:.0f} thành {new.danger_m:.0f} m.")
         if r.speed_kmh is not None:
-            # tài xế tự nêu tốc độ -> dùng tốc độ đó (chọn tay), tắt tự đo
-            self.cfg.speed_kmh = self.speed_panel.set_speed(r.speed_kmh)
-            if self.cfg.auto_speed:
+            text += f" Tốc độ chọn tay {r.speed_kmh:.0f} km/h."
+        self.chat.show_proposal(text)
+
+    def _accept_proposal(self):
+        r, self._pending = self._pending, None
+        if r is not None:
+            self._apply_assistant(r)
+
+    def _reject_proposal(self):
+        if self._pending is not None:
+            self._pending = None
+            self.chat.add_message("system", "Đã bỏ qua đề xuất, ngưỡng cảnh báo giữ nguyên.")
+
+    def _apply_assistant(self, r: AssistantResult):
+        """Áp dụng chính sách (và tốc độ, nếu tài xế nêu) do trợ lý đề xuất; đã qua clamp_policy ở service."""
+        with CONFIG_LOCK:
+            update_inplace(self.cfg.policy, r.policy)
+            if r.speed_kmh is not None:
+                # tài xế tự nêu tốc độ -> dùng tốc độ đó (chọn tay), tắt tự đo
+                self.cfg.speed_kmh = self.speed_panel.set_speed(r.speed_kmh)
+                turned_off = self.cfg.auto_speed
                 self.cfg.auto_speed = False
-                self.speed_panel.set_auto(False)
-                self.chat.add_message("system", "Đã chuyển sang tốc độ chọn tay theo câu bạn nhập "
-                                                "(tắt tự đo - bật lại ở thẻ Tốc độ xe).")
+            else:
+                turned_off = False
+        if turned_off:
+            self.speed_panel.set_auto(False)
+            self.chat.add_message("system", "Đã chuyển sang tốc độ chọn tay theo câu bạn nhập "
+                                            "(tắt tự đo - bật lại ở thẻ Tốc độ xe).")
         self._policy_changed()
         speed = self.speed_panel.effective_speed()
         thr = compute_thresholds(speed, self.cfg.policy)
@@ -815,7 +869,8 @@ class MainWindow(QMainWindow):
 
     def _apply_calibration(self, calib: CalibrationConfig, method: str, note: str, video_path: Optional[str],
                            shape, reason: str):
-        update_inplace(self.cfg.calibration, calib)
+        with CONFIG_LOCK:
+            update_inplace(self.cfg.calibration, calib)
         self.cfg.save(reason)
         msg = "Đã áp dụng căn chỉnh camera mới."
         if video_path:
@@ -851,7 +906,8 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(self.cfg, self.api_key, self)
         if not dlg.exec():
             return
-        update_inplace(self.cfg, dlg.cfg)
+        with CONFIG_LOCK:
+            update_inplace(self.cfg, dlg.cfg)
         self.cfg.save("Cài đặt hệ thống")
         self.api_key = dlg.api_key_value
         self.assistant.set_api_key(self.api_key or None)
@@ -860,7 +916,8 @@ class MainWindow(QMainWindow):
 
     def _refresh_after_config_change(self):
         self.act_sound.setChecked(self.cfg.alert.sound_enabled)
-        self.cfg.speed_kmh = self.speed_panel.set_speed(self.cfg.speed_kmh)
+        with CONFIG_LOCK:
+            self.cfg.speed_kmh = self.speed_panel.set_speed(self.cfg.speed_kmh)
         self.speed_panel.set_auto(self.cfg.auto_speed)
         self._policy_changed()
         self._update_chat_source()
@@ -878,7 +935,8 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def _restore_config(self, data: dict):
-        update_inplace(self.cfg, _from_dict(AppConfig, data))
+        with CONFIG_LOCK:
+            update_inplace(self.cfg, _from_dict(AppConfig, data))
         self.cfg.save("Khôi phục từ lịch sử cấu hình")
         self._refresh_after_config_change()
         self.statusBar().showMessage("Đã khôi phục cấu hình từ CSDL.")
