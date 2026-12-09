@@ -5,6 +5,7 @@ Sinh dữ liệu chuẩn cho kiểm thử app Android (mobile/android/app/src/te
 
 - ipm_python.json: adas.distance.ipm (H, tiêu cự, chân trời, ảnh <-> mặt đường) + adas.alert.thresholds (ngưỡng).
 - kalman_python.json: adas.distance.kalman trên kịch bản xe trước phanh 6 m/s² (phép đo có nhiễu cố định).
+- distance_python.json: adas.distance.estimator (IPM + kích thước khung ghép trong Kalman), xe chủ nảy ±3 px.
 - assistant_python.json: adas.assistant.offline_advice trên các câu mẫu (AssistantTest.kt).
 - rag_python.json: adas.assistant.rag (token, BM25, độ phủ, câu trả lời ghép) trên các câu hỏi đánh giá + câu mẫu
   (KnowledgeTest.kt); đồng thời chép assets/kb/tri_thuc_an_toan.json sang assets của app Android.
@@ -140,6 +141,46 @@ def kalman_fixture():
                      "rate_std": kf.rate_std, "report": kf.rate_std < RATE_STD_REPORT})
     (FX / "kalman_python.json").write_text(json.dumps(rows, indent=0), encoding="utf-8")
     print("kalman: kalman_python.json")
+
+
+def distance_fixture():
+    """
+    adas.distance.estimator (IPM + kích thước khung ghép trong Kalman): 1 xe trước chạy đều rồi phanh, xe chủ nảy
+    ±3 px; có khung bám vết (không đo cỡ), 1 khung mất dấu, 1 khung chạm mép ảnh, rồi cùng track id chuyển sang
+    xe khác gần hơn (khởi tạo lại, xóa hệ số cỡ khung).
+    """
+    import math
+    from adas.config import CalibrationConfig
+    from adas.detection.detector import Detection
+    from adas.distance.estimator import DistanceEstimator
+    from adas.distance.ipm import GroundPlaneMapper
+
+    size = (1280, 720)
+    calib = CalibrationConfig()
+    m = GroundPlaneMapper(calib, size)
+    est = DistanceEstimator(m, calib)
+    rng = np.random.default_rng(1)
+    frames = []
+    for i in range(240):
+        t = i / 30
+        d = 55.0 - (2 * (t - 4) ** 2 if t > 4 else 0.0)
+        if i >= 200:
+            d = 22.0                                     # cùng track id, xe khác: phải khởi tạo lại
+        (ul, v), (ur, _) = m.ground_to_image(np.array([[-0.9, d], [0.9, d]]))
+        w = ur - ul + float(rng.normal(0, 0.7))
+        h = w * 1.5 / 1.8 + float(rng.normal(0, 0.7))
+        v += 3 * math.sin(2 * math.pi * t) + float(rng.normal(0, 0.5))
+        u = (ul + ur) / 2
+        box = [u - w / 2, v - h, u + w / 2, v]
+        if i == 152:
+            box[0] = 1.0                                 # chạm mép trái: không đo theo cỡ khung
+        source = "coast" if i == 120 else ("track" if i % 7 == 3 else "yolo")
+        s = est.estimate([Detection(np.array(box), 0.9, "car", track_id=5, source=source)], t)[0]
+        frames.append({"t": t, "box": box, "source": source, "d": s.distance_m,
+                       "closing": s.closing_speed_mps, "ttc": s.ttc_s})
+    data = {"frame": list(size), "frames": frames}
+    (FX / "distance_python.json").write_text(json.dumps(data, indent=0), encoding="utf-8")
+    print("distance: distance_python.json")
 
 
 def tracker_fixture():
@@ -491,7 +532,8 @@ def rag_fixture():
     print(f"rag: rag_python.json ({len(cases)} câu), chép {KB_PATH.name} sang assets Android")
 
 
-FIXTURES = {"ipm": "ipm_fixture", "kalman": "kalman_fixture", "tracker": "tracker_fixture",
+FIXTURES = {"ipm": "ipm_fixture", "kalman": "kalman_fixture", "distance": "distance_fixture",
+            "tracker": "tracker_fixture",
             "assistant": "assistant_fixture", "rag": "rag_fixture", "calib": "calib_fixture",
             "lane": "lane_fixture", "egospeed": "egospeed_fixture"}
 

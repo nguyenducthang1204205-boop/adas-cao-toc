@@ -18,7 +18,7 @@ import kotlin.math.abs
 /**
  * Lõi Kotlin phải khớp bản Python (adas/). Dữ liệu chuẩn trong src/test/resources/fixtures do
  * tools/make_mobile_fixtures.py sinh ra từ chính mã Python: ipm_python.json (IPM + ngưỡng), kalman_python.json,
- * tracker_python.json + tracker_frames.bin, yolo_raw.bin + yolo_expected.json (đầu ra thô mô hình fp16).
+ * distance_python.json, tracker_python.json + tracker_frames.bin, yolo_raw.bin + yolo_expected.json (đầu ra thô mô hình fp16).
  */
 class CoreTest {
     private fun bytes(name: String): ByteArray =
@@ -181,6 +181,32 @@ class CoreTest {
             close(r.getDouble("rate_std"), kf.rateStd, 1e-9)
             assertEquals(r.getBoolean("report"), kf.rateStd < KalmanParams.RATE_STD_REPORT)
         }
+    }
+
+    // IPM + kích thước khung ghép trong Kalman (Distance.kt). H của Python lệch ~1e-6 tương đối (float32 trong
+    // cv2.getPerspectiveTransform) nên dung sai 1e-4 tương đối, vẫn nhỏ hơn nhiều so với sai số đo.
+    @Test
+    fun distanceFusionMatchesPython() {
+        val fx = json("distance_python.json")
+        val frame = fx.getJSONArray("frame")
+        val calib = CalibrationConfig()
+        val est = DistanceEstimator(GroundPlaneMapper(calib, frame.getDouble(0), frame.getDouble(1)), calib)
+        val frames = fx.getJSONArray("frames")
+        var reported = 0
+        for (i in 0 until frames.length()) {
+            val f = frames.getJSONObject(i)
+            val b = doubles(f.getJSONArray("box"))
+            val src = BoxSource.valueOf(f.getString("source").uppercase())
+            val s = est.estimate(listOf(Detection(b[0], b[1], b[2], b[3], 0.9, 2, "car", 5, src)), f.getDouble("t"))[0]
+            close(f.getDouble("d"), s.distanceM, 1e-4 * f.getDouble("d"), "khung $i khoảng cách")
+            if (f.isNull("closing")) assertNull("khung $i tiếp cận", s.closingSpeedMps) else {
+                close(f.getDouble("closing"), s.closingSpeedMps!!, 1e-3, "khung $i tiếp cận")
+                reported++
+            }
+            if (f.isNull("ttc")) assertNull("khung $i TTC", s.ttcS)
+            else close(f.getDouble("ttc"), s.ttcS!!, 1e-3 * (1 + f.getDouble("ttc")), "khung $i TTC")
+        }
+        assertTrue("phải có khung báo tiếp cận", reported > 100)
     }
 
     @Test

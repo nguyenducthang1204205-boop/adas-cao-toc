@@ -8,7 +8,8 @@ import kotlin.math.sqrt
  * cách chọn tham số bằng mô phỏng).
  *
  * Trạng thái [d, ḋ, d̈], mô hình gia tốc không đổi, nhiễu quá trình là độ giật ngẫu nhiên.
- * Phép đo d (IPM) có σ = max(0,3 m; 4 %·d) - đo trên video thật.
+ * Phép đo d (IPM) có σ = max(0,3 m; 4 %·d; SIGMA_ROW_PX·|∂d/∂hàng|) - ở xa 1 px lệch đã là vài mét.
+ * Phép đo phụ theo kích thước khung ([RangeKalman.updateAux], xem Distance.kt) không bị camera nảy làm lệch.
  */
 object KalmanParams {
     const val SIGMA_JERK = 10.0      // m/s³
@@ -19,22 +20,32 @@ object KalmanParams {
     const val RATE_STD_REPORT = 2.0  // m/s - dưới mức này mới báo tốc độ tiếp cận / TTC
     const val GATE_SIGMA = 5.0       // lệch dự đoán > 5σ: ngoại lai
     const val MAX_OUTLIERS = 3       // ngoại lai liên tiếp -> khởi tạo lại từ phép đo
+    const val SIGMA_ROW_PX = 3.0     // px - mép dưới khung dao động + xe chủ nảy so với chân trời
+    const val SIGMA_BOX_PX = 2.0     // px - sai số bề rộng / chiều cao khung YOLO (khung 15 px nhảy 1-2 px)
 }
 
-/** Độ lệch chuẩn phép đo khoảng cách; [far]: ước lượng Pinhole ("Xa") kém tin cậy hơn nhiều. */
-fun measurementSigma(d: Double, far: Boolean = false): Double =
-    max(KalmanParams.SIGMA_D_MIN, (if (far) 0.25 else KalmanParams.SIGMA_D_REL) * d)
+/**
+ * Độ lệch chuẩn phép đo khoảng cách; [far]: ước lượng Pinhole ("Xa") kém tin cậy hơn nhiều.
+ * [slope]: |∂d/∂hàng ảnh| (m/px) tại mép dưới khung.
+ */
+fun measurementSigma(d: Double, far: Boolean = false, slope: Double = 0.0): Double =
+    max(max(KalmanParams.SIGMA_D_MIN, (if (far) 0.25 else KalmanParams.SIGMA_D_REL) * d),
+        KalmanParams.SIGMA_ROW_PX * slope)
 
 class RangeKalman(d: Double, var t: Double, sigma: Double) {
     private var x = DoubleArray(3)
     private var p = Array(3) { DoubleArray(3) }
     private var outliers = 0
 
+    /** Lần [update] gần nhất đã khởi tạo lại bộ lọc (đổi xe). */
+    var reinit = false
+        private set
+
     init {
-        reinit(d, sigma)
+        reset(d, sigma)
     }
 
-    private fun reinit(d: Double, sigma: Double) {
+    private fun reset(d: Double, sigma: Double) {
         x = doubleArrayOf(d, 0.0, 0.0)
         p = arrayOf(
             doubleArrayOf(sigma * sigma, 0.0, 0.0),
@@ -58,17 +69,30 @@ class RangeKalman(d: Double, var t: Double, sigma: Double) {
         t = tNew
     }
 
-    /** Cập nhật với phép đo [z] (đã predict tới thời điểm đo). false nếu bị loại là ngoại lai. */
+    /**
+     * Cập nhật với phép đo chính [z] (IPM, đã predict tới thời điểm đo). false nếu bị loại là ngoại lai.
+     * MAX_OUTLIERS lần bị loại liên tiếp -> tin phép đo, khởi tạo lại ([reinit] = true).
+     */
     fun update(z: Double, sigma: Double): Boolean {
-        val s = p[0][0] + sigma * sigma
-        val y = z - x[0]
-        if (y * y > KalmanParams.GATE_SIGMA * KalmanParams.GATE_SIGMA * s) {
-            outliers++
-            if (outliers < KalmanParams.MAX_OUTLIERS) return false
-            reinit(z, sigma) // dự đoán sai liên tục (đổi xe, lần đầu đo lệch): làm lại
+        reinit = false
+        if (correct(z, sigma)) {
+            outliers = 0
             return true
         }
-        outliers = 0
+        outliers++
+        if (outliers < KalmanParams.MAX_OUTLIERS) return false
+        reset(z, sigma) // dự đoán sai liên tục (đổi xe, lần đầu đo lệch): làm lại
+        reinit = true
+        return true
+    }
+
+    /** Phép đo phụ (theo kích thước khung): cùng cổng 5σ, nhưng bị loại thì bỏ qua, không bao giờ khởi tạo lại. */
+    fun updateAux(z: Double, sigma: Double): Boolean = correct(z, sigma)
+
+    private fun correct(z: Double, sigma: Double): Boolean {
+        val s = p[0][0] + sigma * sigma
+        val y = z - x[0]
+        if (y * y > KalmanParams.GATE_SIGMA * KalmanParams.GATE_SIGMA * s) return false
         val k = DoubleArray(3) { i -> p[i][0] / s }
         x = DoubleArray(3) { i -> x[i] + k[i] * y }
         val p0 = p[0].copyOf()
