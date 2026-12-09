@@ -8,6 +8,7 @@ Kiểm tra nhanh toàn bộ pipeline (không cần giao diện):
 """
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -203,6 +204,78 @@ def test_kalman():
         kf.predict(i / 30)
         kf.update(30.0 if i != 15 else 60.0, measurement_sigma(30.0))
     assert abs(kf.distance - 30.0) < 0.5, kf.distance
+
+
+def test_kalman_pitch():
+    """
+    Xe trước ở xa, xe chủ nảy (mép dưới khung lệch ±3 px, 1 Hz) - như videoplayback.mp4 giây 44-47.
+    Chỉ IPM (cách cũ): báo tiếp cận cả trăm km/h, TTC < 4 s. Ghép kích thước khung: xe chạy đều ở 50 m không được
+    báo TTC < 4 s (khung ~15 px: thường không đủ tin để báo tiếp cận, cảnh báo dựa vào khoảng cách); xe trước
+    phanh 6 m/s² từ 40 m vẫn phải phát hiện trong < 0,6 s.
+    """
+    from adas.config import CalibrationConfig, CameraPose
+    from adas.detection.detector import Detection
+    from adas.distance import kalman
+    from adas.distance.camera_model import calib_from_pose
+    from adas.distance.estimator import DistanceEstimator
+    from adas.distance.ipm import GroundPlaneMapper
+
+    size = (640, 360)
+    pose = CameraPose(active=True, height_m=1.17, focal_w=0.658, vp_x=0.5, vp_y=0.53)
+    calib = calib_from_pose(pose, size, CalibrationConfig())
+    mapper = GroundPlaneMapper(calib, size)
+
+    def run(d_fn, seed, fuse, bounce=3.0):
+        DistanceEstimator.FUSE_SIZE = fuse
+        row_px = kalman.SIGMA_ROW_PX
+        if not fuse:
+            kalman.SIGMA_ROW_PX = 0.0
+        try:
+            rng = np.random.default_rng(seed)
+            est = DistanceEstimator(mapper, calib)
+            out = []
+            for i in range(240):
+                t = i / 30
+                d = d_fn(t)
+                (ul, v), (ur, _) = mapper.ground_to_image(np.array([[-0.9, d], [0.9, d]]))
+                w = ur - ul + rng.normal(0, 0.7)
+                h = w * 1.5 / 1.8 + rng.normal(0, 0.7)
+                v += bounce * math.sin(2 * math.pi * t) + rng.normal(0, 0.5)
+                u = (ul + ur) / 2
+                det = Detection(np.array([u - w / 2, v - h, u + w / 2, v]), 0.9, "car", track_id=1)
+                s = est.estimate([det], t)[0]
+                out.append((t, s.closing_speed_mps, s.ttc_s))
+            return out
+        finally:
+            DistanceEstimator.FUSE_SIZE = True
+            kalman.SIGMA_ROW_PX = row_px
+
+    def steady_stats(fuse, seeds):
+        rates, false_ttc = [], 0
+        for seed in seeds:
+            for t, c, ttc in run(lambda t: 50.0, seed, fuse):
+                if t > 3:                            # sau 3 s: cửa sổ hệ số cỡ khung đã đầy
+                    if c is not None:
+                        rates.append(abs(c))
+                    false_ttc += ttc is not None and ttc < 4.0
+        return max(rates, default=0.0), false_ttc
+
+    old_worst, old_ttc = steady_stats(False, range(10))
+    worst, false_ttc = steady_stats(True, range(20))
+    assert old_ttc > 0 and worst < 3.0 and false_ttc == 0, (old_ttc, worst, false_ttc)
+
+    brake = lambda t: 40.0 - (3 * (t - 2) ** 2 if t > 2 else 0.0)
+    lags = []
+    for seed in range(20):
+        # không nảy: đo độ trễ thật (khi nảy, nhiễu có thể vượt 3 m/s sớm, làm độ trễ trông nhỏ đi)
+        lag = next((t - 2.5 for t, c, _ in run(brake, seed, True, bounce=0.0) if t > 2 and c is not None and c > 3),
+                   None)
+        assert lag is not None, "không phát hiện được xe trước phanh"
+        lags.append(lag)
+    assert np.mean(lags) < 0.6, np.mean(lags)
+    print(f"[OK] Xe chủ nảy ±3 px, xe trước 50 m chạy đều: chỉ IPM báo tiếp cận tới {old_worst * 3.6:.0f} km/h, "
+          f"{old_ttc} khung TTC < 4 s; ghép cỡ khung: tối đa {worst * 3.6:.0f} km/h, 0 khung; "
+          f"phanh 6 m/s² từ 40 m phát hiện sau {np.mean(lags) * 1000:.0f} ms")
 
 
 def test_tracker():
@@ -676,6 +749,7 @@ if __name__ == "__main__":
     test_lane(cfg)
     test_speed(cfg)
     test_kalman()
+    test_kalman_pitch()
     test_tracker()
     test_thresholds()
     test_alert()
