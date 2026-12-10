@@ -35,7 +35,7 @@ class VehicleState(
  * nên xe ở xa không còn bị báo "tiếp cận" ảo.
  */
 class DistanceEstimator(private val mapper: GroundPlaneMapper, private val calib: CalibrationConfig) {
-    private class Track(val kf: RangeKalman, var lastSeen: Double) {
+    private class Track(var kf: RangeKalman, var lastSeen: Double) {
         /** (t, ln(d_IPM·√(w·h))) - hệ số đổi cỡ khung -> mét. */
         val ratios = ArrayDeque<Pair<Double, Double>>()
     }
@@ -125,11 +125,19 @@ class DistanceEstimator(private val mapper: GroundPlaneMapper, private val calib
         if (tr == null) {
             tr = Track(RangeKalman(d, t, sigma), t)
             tracks[id] = tr
+        } else if (measured && t - tr.lastSeen > REINIT_GAP_S) {
+            // Gặp lại sau khi mất dấu: không ngoại suy qua khoảng trống (có thể ra số âm), bắt đầu lại từ phép đo này
+            tr.kf = RangeKalman(d, t, sigma)
+            tr.ratios.clear()
         } else {
             tr.kf.predict(t)
             if (measured) {
                 tr.kf.update(d, sigma)
                 if (tr.kf.reinit) tr.ratios.clear() // đổi xe / đo lệch liên tục: hệ số cỡ khung cũ không còn đúng
+            }
+            if (tr.kf.distance <= 0) { // chốt chặn: khoảng cách sau lọc không thể âm
+                tr.kf = RangeKalman(d, t, sigma)
+                tr.ratios.clear()
             }
         }
         if (measured) {
@@ -143,6 +151,7 @@ class DistanceEstimator(private val mapper: GroundPlaneMapper, private val calib
     companion object {
         const val MIN_CLOSING_MPS = 0.5
         const val TRACK_TIMEOUT_S = 2.0
+        const val REINIT_GAP_S = 0.5     // mất dấu lâu hơn: khởi tạo lại Kalman từ phép đo mới
         const val EDGE_PX = 3.0          // khung bao cách mép ảnh không quá chừng này = bị cắt
         const val MIN_BOX_PX = 6.0       // khung nhỏ hơn: lượng tử 1 px quá thô để đo cỡ
         const val SIZE_WINDOW_S = 3.0    // cửa sổ trung vị hệ số đổi cỡ khung -> mét

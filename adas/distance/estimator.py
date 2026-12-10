@@ -55,6 +55,7 @@ class _Track:
 class DistanceEstimator:
     MIN_CLOSING_MPS = 0.5     # Dưới mức này coi như không tiếp cận (TTC = None)
     TRACK_TIMEOUT_S = 2.0
+    REINIT_GAP_S = 0.5        # mất dấu lâu hơn: khởi tạo lại Kalman từ phép đo mới, không ngoại suy qua khoảng trống
     EDGE_PX = 3               # khung bao cách mép ảnh không quá chừng này = bị cắt
     EGO_MARGIN_M = 0.4        # = EgoLaneDetector.EGO_MARGIN_M: cho phép đè vạch khi chuyển làn
     CURVE_K = 1 / (2 * 300)   # = EgoLaneDetector.MAX_CURV: tim làn lệch tối đa K·Y² ở khoảng cách Y
@@ -209,12 +210,20 @@ class DistanceEstimator:
         tr = self.tracks.get(det.track_id)
         if tr is None:
             tr = self.tracks[det.track_id] = _Track(RangeKalman(d, t, sigma), t)
+        elif measured and t - tr.last_seen > self.REINIT_GAP_S:
+            # Gặp lại sau khi mất dấu: mô hình gia tốc không đổi ngoại suy 1-2 s có thể ra số âm cả trăm mét
+            # (video đêm Seoul giây 197), rồi phép đo đúng bị cổng 5σ loại. Bắt đầu lại từ phép đo này.
+            tr.kf = RangeKalman(d, t, sigma)
+            tr.ratios.clear()
         else:
             tr.kf.predict(t)
             if measured:
                 tr.kf.update(d, sigma)
                 if tr.kf.reinit:               # đổi xe / đo lệch liên tục: hệ số cỡ khung cũ không còn đúng
                     tr.ratios.clear()
+            if tr.kf.distance <= 0:            # chốt chặn: khoảng cách sau lọc không thể âm
+                tr.kf = RangeKalman(d, t, sigma)
+                tr.ratios.clear()
         if measured:
             tr.last_seen = t
             if size_ok:

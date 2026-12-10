@@ -146,7 +146,7 @@ def kalman_fixture():
 def distance_fixture():
     """
     adas.distance.estimator (IPM + kích thước khung ghép trong Kalman): 1 xe trước chạy đều rồi phanh, xe chủ nảy
-    ±3 px; có khung bám vết (không đo cỡ), 1 khung mất dấu, 1 khung chạm mép ảnh, rồi cùng track id chuyển sang
+    ±3 px; có khung bám vết (không đo cỡ), 1 khung mất dấu, 1 khung chạm mép ảnh, mất hẳn 0,67 s rồi gặp lại, rồi cùng track id chuyển sang
     xe khác gần hơn (khởi tạo lại, xóa hệ số cỡ khung).
     """
     import math
@@ -164,6 +164,8 @@ def distance_fixture():
     for i in range(240):
         t = i / 30
         d = 55.0 - (2 * (t - 4) ** 2 if t > 4 else 0.0)
+        if 170 <= i < 190:
+            continue                                     # mất dấu 0,67 s: gặp lại thì khởi tạo lại, không ngoại suy
         if i >= 200:
             d = 22.0                                     # cùng track id, xe khác: phải khởi tạo lại
         (ul, v), (ur, _) = m.ground_to_image(np.array([[-0.9, d], [0.9, d]]))

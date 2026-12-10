@@ -206,6 +206,39 @@ def test_kalman():
     assert abs(kf.distance - 30.0) < 0.5, kf.distance
 
 
+def test_kalman_reacquire():
+    """
+    Track tiến lại rất nhanh rồi mất dấu 1,9 s, ByteTrack nhận lại cùng id ở 12 m (video đêm Seoul giây 197):
+    trước đây Kalman ngoại suy qua khoảng trống ra -168 m và loại phép đo đúng là ngoại lai.
+    """
+    from adas.config import CalibrationConfig
+    from adas.detection.detector import Detection
+    from adas.distance.estimator import DistanceEstimator
+    from adas.distance.ipm import GroundPlaneMapper
+
+    size = (1280, 720)
+    calib = CalibrationConfig()
+    mapper = GroundPlaneMapper(calib, size)
+    est = DistanceEstimator(mapper, calib)
+
+    def det_at(d):
+        (ul, v), (ur, _) = mapper.ground_to_image(np.array([[-0.9, d], [0.9, d]]))
+        w = ur - ul
+        return Detection(np.array([ul, v - w * 0.8, ur, v]), 0.9, "car", track_id=4)
+
+    t = 0.0
+    for d in np.linspace(50, 17, 13):                 # ~ -80 m/s trong 0,4 s
+        est.estimate([det_at(float(d))], t)
+        t += 1 / 30
+    t += 1.9
+    out = []
+    for _ in range(5):
+        out.append(est.estimate([det_at(12.0)], t)[0].distance_m)
+        t += 1 / 30
+    print(f"[OK] Kalman gặp lại track sau 1,9 s mất dấu, xe ở 12 m: {', '.join(f'{d:.1f}' for d in out)} m")
+    assert min(out) > 0 and all(abs(d - 12.0) < 1.5 for d in out), out
+
+
 def test_kalman_pitch():
     """
     Xe trước ở xa, xe chủ nảy (mép dưới khung lệch ±3 px, 1 Hz) - như videoplayback.mp4 giây 44-47.
@@ -781,6 +814,7 @@ if __name__ == "__main__":
     test_speed(cfg)
     test_kalman()
     test_kalman_pitch()
+    test_kalman_reacquire()
     test_tracker()
     test_thresholds()
     test_alert()

@@ -32,6 +32,12 @@ from gui.widgets import (
 )
 from gui.worker import ProcessingWorker
 
+
+def _r(v: float) -> int:
+    """Làm tròn nửa lên như câu trả lời của trợ lý (offline._r); :.0f làm tròn về số chẵn: 52,5 -> 52 thay vì 53."""
+    return int(v + 0.5)
+
+
 SOURCE_ICONS = {"video": "movie_outlined", "camera": "videocam_outlined", "stream": "cell_tower_outlined",
                 "image": "image_outlined"}   # Material Icons, giống bản mobile
 
@@ -780,10 +786,10 @@ class MainWindow(QMainWindow):
         old = compute_thresholds(speed, self.cfg.policy)
         new = compute_thresholds(speed, r.policy)
         text = (f"Đề xuất: {r.policy.condition} · hệ số {vn_factor(r.policy.weather_factor)}. "
-                f"Ở {speed:.0f} km/h: cảnh báo từ {old.safe_m:.0f} thành {new.safe_m:.0f} m, "
-                f"nguy hiểm từ {old.danger_m:.0f} thành {new.danger_m:.0f} m.")
+                f"Ở {_r(speed)} km/h: cảnh báo từ {_r(old.safe_m)} thành {_r(new.safe_m)} m, "
+                f"nguy hiểm từ {_r(old.danger_m)} thành {_r(new.danger_m)} m.")
         if r.speed_kmh is not None:
-            text += f" Tốc độ chọn tay {r.speed_kmh:.0f} km/h."
+            text += f" Tốc độ chọn tay {_r(r.speed_kmh)} km/h."
         self.chat.show_proposal(text)
 
     def _accept_proposal(self):
@@ -814,12 +820,12 @@ class MainWindow(QMainWindow):
         self._policy_changed()
         speed = self.speed_panel.effective_speed()
         thr = compute_thresholds(speed, self.cfg.policy)
-        basis = (f"ngưỡng dải {thr.band_m:.0f} m" if thr.band_m is not None
+        basis = (f"ngưỡng dải {_r(thr.band_m)} m" if thr.band_m is not None
                  else f"quy tắc {vn_num(self.cfg.policy.time_gap_s)} giây")
         self.chat.add_message(
             "system",
             f"Đã áp dụng: {self.cfg.policy.condition} · {basis} × {vn_factor(self.cfg.policy.weather_factor)}. "
-            f"Ở {speed:.0f} km/h: cảnh báo < {thr.safe_m:.0f} m, nguy hiểm < {thr.danger_m:.0f} m.")
+            f"Ở {_r(speed)} km/h: cảnh báo < {_r(thr.safe_m)} m, nguy hiểm < {_r(thr.danger_m)} m.")
         self.cfg.save(f"Trợ lý AI ({r.source}): {self.cfg.policy.condition}")
 
     # ------------------------------------------------------------------
