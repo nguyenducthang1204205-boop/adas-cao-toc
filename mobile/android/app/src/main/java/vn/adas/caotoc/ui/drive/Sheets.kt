@@ -161,8 +161,11 @@ private val QUICK_PROMPTS = listOf(
 @Composable
 fun AssistantSheet(
     chat: List<ChatMessage>,
+    proposal: Proposal?,
     log: ViolationLog.Snapshot,
-    onAsk: (String) -> Unit,
+    onAsk: (text: String, direct: Boolean) -> Unit,
+    onAccept: () -> Unit,
+    onReject: () -> Unit,
     onClearLog: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -179,7 +182,7 @@ fun AssistantSheet(
                 }
                 IconButton(onDismiss) { Icon(Icons.Rounded.Close, "Đóng") }
             }
-            if (tab == 0) ChatTab(chat, onAsk) else ViolationTab(log, onClearLog)
+            if (tab == 0) ChatTab(chat, proposal, onAsk, onAccept, onReject) else ViolationTab(log, onClearLog)
         }
     }
 }
@@ -198,13 +201,20 @@ private fun TabLabel(selected: Boolean, onClick: () -> Unit, icon: androidx.comp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatTab(chat: List<ChatMessage>, onAsk: (String) -> Unit) {
+private fun ChatTab(
+    chat: List<ChatMessage>,
+    proposal: Proposal?,
+    onAsk: (text: String, direct: Boolean) -> Unit,
+    onAccept: () -> Unit,
+    onReject: () -> Unit,
+) {
     var input by rememberSaveable { mutableStateOf("") }
-    fun submit(text: String) {
+    // direct: câu từ chip điều kiện là lựa chọn của người dùng -> áp dụng luôn; câu tự gõ -> trợ lý chỉ đề xuất
+    fun submit(text: String, direct: Boolean = false) {
         val t = text.trim()
         if (t.isEmpty()) return
-        input = ""
-        onAsk(t)
+        if (!direct) input = ""
+        onAsk(t, direct)
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = Space.lg, vertical = Space.sm), verticalAlignment = Alignment.CenterVertically) {
@@ -217,10 +227,11 @@ private fun ChatTab(chat: List<ChatMessage>, onAsk: (String) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(Space.sm)) {
             items(chat.asReversed()) { Bubble(it) }
         }
+        proposal?.let { ProposalCard(it, onAccept, onReject) }
         LazyRow(contentPadding = PaddingValues(horizontal = Space.lg), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             items(QUICK_PROMPTS) { (key, label, text) ->
                 AssistChip(
-                    onClick = { submit(text) },
+                    onClick = { submit(text, direct = true) },
                     label = { Text(label, style = AppText.caption.copy(color = AppColors.text)) },
                     leadingIcon = {
                         Icon(if (key in ROAD_CONDITIONS) conditionIcon(key) else modifierIcon(key), null,
@@ -255,8 +266,32 @@ private fun ChatTab(chat: List<ChatMessage>, onAsk: (String) -> Unit) {
     }
 }
 
+/** Thẻ đề xuất đổi ngưỡng: ngưỡng cũ -> mới, chỉ áp dụng khi bấm Áp dụng (giống ChatPanel.show_proposal bản desktop). */
+@Composable
+private fun ProposalCard(p: Proposal, onAccept: () -> Unit, onReject: () -> Unit) {
+    val shape = RoundedCornerShape(Radii.md)
+    Row(
+        Modifier
+            .padding(horizontal = Space.lg, vertical = Space.xs)
+            .fillMaxWidth()
+            .background(AppColors.accentSoft, shape)
+            .border(1.dp, AppColors.accent.copy(alpha = 0.5f), shape)
+            .padding(start = Space.md, end = Space.sm, top = Space.sm, bottom = Space.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(p.text, style = AppText.body.copy(fontSize = 13.sp), modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(Space.sm))
+        Button(onAccept, Modifier.height(40.dp)) { Text("Áp dụng") }
+        TextButton(onReject) { Text("Bỏ qua") }
+    }
+}
+
 @Composable
 private fun Bubble(m: ChatMessage) {
+    if (m.system) {
+        Text(m.text, style = AppText.caption.copy(fontSize = 12.sp), modifier = Modifier.fillMaxWidth().padding(horizontal = Space.sm))
+        return
+    }
     val user = m.fromUser
     Box(Modifier.fillMaxWidth(), contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) {
         val shape = RoundedCornerShape(Radii.md, Radii.md, if (user) 4.dp else Radii.md, if (user) Radii.md else 4.dp)

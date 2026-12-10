@@ -19,6 +19,10 @@ tools/eval_mobile.py (COCO 101 điểm, nên lệch Ultralytics vài phần ngh�
   dynamic_range_quant  0,8094 / 0,526      0,8104 / 0,529   -> "int8": trọng số INT8, tính float, nhanh trên CPU
   integer_quant / full_integer_quant: 0 - lượng tử toàn phần làm nhánh tọa độ hộp (DFL) sập về 0,
   điểm lớp vẫn đúng. Không dùng.
+Bảng trên là mô hình cũ (chia ngẫu nhiên). Từ 10/12/2026 app dùng mô hình chia theo đoạn video; trên tập test của
+bộ đó (1608 ảnh, docs/ket_qua_mobile_chia_video.json, chạy với --wide 288x640) cách cắt dải đường của app cho
+mAP50 / mAP50-95: fp16 0,6125 / 0,337, int8 0,6053 / 0,331 (bản PyTorch ảnh vào 640 cả khung: 0,615).
+Bản mô hình cũ được giữ ở outputs/mobile_model_cu/.
 Bước onnx2tf còn sinh thêm các bản INT16 rất lâu mà app không dùng: có fp16 + int8 trong tflite/ là đủ.
 
 venv TensorFlow (tách khỏi Python hệ thống; đặt NGOÀI thư mục dự án vì đường dẫn "Đồ án"
@@ -44,7 +48,8 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-DATASET = ROOT.parent / "DEMO" / "Distance Estimation Model.v1i.yolov11"
+# ảnh hiệu chuẩn lấy từ tập train của bộ dữ liệu chia theo đoạn video (bộ dùng để huấn luyện models/best.pt)
+DATASET = ROOT.parent / "DEMO" / "dataset_chia_theo_video"
 OUT_DIR = ROOT / "mobile" / "android" / "app" / "src" / "main" / "assets" / "models"
 # TensorFlow (file_io) không tạo được thư mục trong đường dẫn Unicode ("Đồ án") -> build ở thư mục ASCII
 BUILD_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "adas_model_build"

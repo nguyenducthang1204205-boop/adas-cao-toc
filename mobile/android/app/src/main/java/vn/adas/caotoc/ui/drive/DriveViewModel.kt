@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import vn.adas.caotoc.AdasApp
+import vn.adas.caotoc.core.AssistantResult
 import vn.adas.caotoc.core.CalibStatus
 import vn.adas.caotoc.core.CalibrationConfig
 import vn.adas.caotoc.core.FrameResult
@@ -29,6 +30,10 @@ import vn.adas.caotoc.core.PerfLevel
 import vn.adas.caotoc.core.PerfThresholds
 import vn.adas.caotoc.core.ViolationRecorder
 import vn.adas.caotoc.core.capabilityLevel
+import vn.adas.caotoc.core.computeThresholds
+import vn.adas.caotoc.core.r
+import vn.adas.caotoc.core.vnFactor
+import vn.adas.caotoc.core.vnNum
 import vn.adas.caotoc.data.AppSettings
 import vn.adas.caotoc.detector.FramePacket
 import vn.adas.caotoc.detector.Gray
@@ -48,8 +53,14 @@ import vn.adas.caotoc.service.UsbFrame
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Một tin nhắn trong hội thoại với Trợ lý AI. [note]: ghi chú kỹ thuật (vd: đã chuyển sang tốc độ nhập tay). */
-data class ChatMessage(val fromUser: Boolean, val text: String, val note: String? = null)
+/**
+ * Một tin nhắn trong hội thoại với Trợ lý AI. [note]: ghi chú kỹ thuật (vd: đã chuyển sang tốc độ nhập tay);
+ * [system]: dòng thông báo của ứng dụng (đã áp dụng / đã bỏ qua đề xuất), không phải lời của trợ lý.
+ */
+data class ChatMessage(val fromUser: Boolean, val text: String, val note: String? = null, val system: Boolean = false)
+
+/** Đề xuất đổi ngưỡng của trợ lý đang chờ người dùng bấm Áp dụng / Bỏ qua (như MainWindow._pending bản desktop). */
+data class Proposal(val text: String, val result: AssistantResult)
 
 /** Kết quả tự kiểm tra máy ("Máy của bạn: mức Trung bình ..."); [weak]: máy dưới cấu hình tối thiểu. */
 data class PerfNotice(val text: String, val weak: Boolean)
@@ -94,6 +105,8 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     val perfNotice: StateFlow<PerfNotice?> = _perfNotice.asStateFlow()
     private val _chat = MutableStateFlow(listOf(ChatMessage(false, OfflineAssistant.GREETING)))
     val chat: StateFlow<List<ChatMessage>> = _chat.asStateFlow()
+    private val _proposal = MutableStateFlow<Proposal?>(null)
+    val proposal: StateFlow<Proposal?> = _proposal.asStateFlow()
     private val _calib = MutableStateFlow<CalibStatus?>(null)
     /** Tự hoàn thiện căn chỉnh khi chạy: tiến độ, kết quả tự kiểm tra, camera xê dịch (null: tắt). */
     val calib: StateFlow<CalibStatus?> = _calib.asStateFlow()
@@ -316,25 +329,74 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
         }.onFailure { Log.w("DriveViewModel", "Không nạp được cơ sở tri thức", it) }.getOrNull()
     }
 
-    /** Hỏi trợ lý offline (luật từ khóa + tra cứu tri thức) rồi áp dụng kết quả vào cài đặt (giống MainWindow._on_assistant). */
-    fun ask(text: String) {
+    /**
+     * Hỏi trợ lý offline (luật từ khóa + tra cứu tri thức). Trợ lý không tự đổi ngưỡng: kết quả có đổi điều kiện
+     * hoặc tốc độ thành một [Proposal], chỉ áp dụng khi người dùng bấm Áp dụng (giống MainWindow._on_assistant).
+     * [direct] = câu gửi từ chip điều kiện, tức lựa chọn của chính người dùng: áp dụng luôn.
+     */
+    fun ask(text: String, direct: Boolean = false) {
         val s = store.value
         val r = OfflineAssistant.advise(text, s.policy, speedKmh(s))
         val (reply, sources) = KnowledgeBase.composeReply(text, r, knowledge?.search(text) ?: emptyList())
-        var note: String? = null
+        val src = if (sources.isEmpty()) null else "Nguồn: " + sources.joinToString("; ")
+        _chat.update { it + ChatMessage(true, text) + ChatMessage(false, reply, src) }
+        if (!r.changed && r.speedKmh == null) return     // câu hỏi kiến thức: không đổi tham số nào
+        if (_proposal.value != null) {
+            _proposal.value = null
+            system("Đề xuất trước chưa được áp dụng, đã thay bằng đề xuất mới.")
+        }
+        if (direct) {
+            applyAssistant(r)
+            return
+        }
+        // chỉ đề xuất: ngưỡng cũ -> mới ở tốc độ hiện tại (hoặc tốc độ người dùng nêu)
+        val next = withResult(s, r)
+        val speed = speedKmh(next)
+        val old = computeThresholds(speed, s.policy)
+        val new = computeThresholds(speed, next.policy)
+        var msg = "Đề xuất: ${next.policy.condition} · hệ số ${vnFactor(next.policy.weatherFactor)}. " +
+            "Ở ${speed.r()} km/h: cảnh báo từ ${old.safeM.r()} thành ${new.safeM.r()} m, " +
+            "nguy hiểm từ ${old.dangerM.r()} thành ${new.dangerM.r()} m."
+        if (r.speedKmh != null) msg += " Tốc độ nhập tay ${next.manualSpeedKmh.r()} km/h."
+        _proposal.value = Proposal(msg, r)
+    }
+
+    fun acceptProposal() {
+        val p = _proposal.value ?: return
+        _proposal.value = null
+        applyAssistant(p.result)
+    }
+
+    fun rejectProposal() {
+        if (_proposal.value == null) return
+        _proposal.value = null
+        system("Đã bỏ qua đề xuất, ngưỡng cảnh báo giữ nguyên.")
+    }
+
+    private fun system(text: String) = _chat.update { it + ChatMessage(false, text, system = true) }
+
+    /** Cài đặt sau khi nhận kết quả của trợ lý (điều kiện, tốc độ nhập tay); chưa ghi vào store. */
+    private fun withResult(s: AppSettings, r: AssistantResult): AppSettings {
         var next = s
         if (r.changed) next = next.withCondition(r.conditionKey!!, r.modifierKeys, r.visibilityM)
-        r.speedKmh?.let { v ->
-            next = next.copy(manualSpeedKmh = v.coerceIn(20.0, 140.0))
-            if (s.useGps) {
-                next = next.copy(useGps = false) // như bản desktop: trợ lý trả về tốc độ thì tắt tự đo
-                gps.stop()
-                note = "Đã chuyển sang tốc độ nhập tay ${next.manualSpeedKmh.roundToInt()} km/h. Bật lại GPS trong Cài đặt."
-            }
-        }
+        // như bản desktop: trợ lý trả về tốc độ thì dùng tốc độ đó và tắt tự đo
+        r.speedKmh?.let { v -> next = next.copy(manualSpeedKmh = v.coerceIn(20.0, 140.0), useGps = false) }
+        return next
+    }
+
+    private fun applyAssistant(r: AssistantResult) {
+        val s = store.value
+        val next = withResult(s, r)
         store.update { next }
-        val notes = listOfNotNull(note, if (sources.isEmpty()) null else "Nguồn: " + sources.joinToString("; "))
-        _chat.update { it + ChatMessage(true, text) + ChatMessage(false, reply, notes.joinToString("\n").ifEmpty { null }) }
+        if (s.useGps && !next.useGps) {
+            gps.stop()
+            system("Đã chuyển sang tốc độ nhập tay ${next.manualSpeedKmh.r()} km/h. Bật lại GPS trong Cài đặt.")
+        }
+        val speed = speedKmh(next)
+        val thr = computeThresholds(speed, next.policy)
+        val basis = thr.bandM?.let { "ngưỡng dải ${it.r()} m" } ?: "quy tắc ${vnNum(next.policy.timeGapS)} giây"
+        system("Đã áp dụng: ${next.policy.condition} · $basis × ${vnFactor(next.policy.weatherFactor)}. " +
+            "Ở ${speed.r()} km/h: cảnh báo < ${thr.safeM.r()} m, nguy hiểm < ${thr.dangerM.r()} m.")
     }
 
     fun saveCalibration(c: CalibrationConfig) {

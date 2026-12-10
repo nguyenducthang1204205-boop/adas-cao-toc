@@ -49,6 +49,7 @@ fun DriveScreen(vm: DriveViewModel, onCalibrate: () -> Unit, onSettings: () -> U
     val size by vm.imageSize.collectAsStateWithLifecycle()
     val notice by vm.perfNotice.collectAsStateWithLifecycle()
     val chat by vm.chat.collectAsStateWithLifecycle()
+    val proposal by vm.proposal.collectAsStateWithLifecycle()
     val log by vm.log.snapshot.collectAsStateWithLifecycle()
     val gpsState by vm.gps.state.collectAsStateWithLifecycle()
     val calib by vm.calib.collectAsStateWithLifecycle()
@@ -114,6 +115,7 @@ fun DriveScreen(vm: DriveViewModel, onCalibrate: () -> Unit, onSettings: () -> U
     )
     when (sheet) {
         "conditions" -> ConditionSheet(s.conditionKey, s.modifierKeys, vm::setCondition, vm::toggleModifier) { sheet = null }
-        "assistant" -> AssistantSheet(chat, log, vm::ask, vm.log::clear) { sheet = null }
+        "assistant" -> AssistantSheet(chat, proposal, log, { t, d -> vm.ask(t, d) }, vm::acceptProposal,
+            vm::rejectProposal, vm.log::clear) { sheet = null }
     }
 }
